@@ -1,13 +1,6 @@
 import { CHAT_PROJECT_ID, isChatProjectId } from "../chat/project.js";
 import type { AppConfig, ProjectConfig, UserConfig } from "../config/schema.js";
 import type { IncomingMessage } from "../domain/message.js";
-import type { PermissionEffect, PermissionRuleset } from "../domain/permission.js";
-import {
-  chatPermissionEffects,
-  compileChatPermissionRuleset,
-  compilePermissionRuleset,
-  permissionEffects,
-} from "./ruleset.js";
 
 export type DenyReason =
   | "unknown_user"
@@ -27,21 +20,16 @@ export interface ProjectEntry {
   project: ProjectConfig;
 }
 
-export interface PermissionDecision {
-  ruleset: PermissionRuleset;
-  effects: Record<string, PermissionEffect>;
-  projectId: string;
-  writable: boolean;
-}
-
 export interface ProjectOptions {
   /** Plugin-internal projects are only reachable through plugin session actions. */
   includeHidden?: boolean;
 }
 
 /**
- * User-centric authorization. Groups are deliberately not part of this model:
- * one QQ account has the same project permissions in private chats and groups.
+ * Minimal user-centric authorization: who may use the bot and which targets
+ * they can talk to. Tool/command/file permissions live in OpenCode agents.
+ * Groups are deliberately not part of this model: one QQ account has the same
+ * target access in private chats and groups.
  */
 export class PolicyEngine {
   readonly #config: AppConfig;
@@ -77,7 +65,7 @@ export class PolicyEngine {
     return this.availableProjects(actor, options);
   }
 
-  /** The built-in project-less Q&A project, when enabled. */
+  /** The built-in project-less Q&A target, when enabled. */
   chatEntry(): ProjectEntry | null {
     if (!this.#config.chat.enabled) return null;
     const project = this.#config.projects[CHAT_PROJECT_ID];
@@ -113,16 +101,6 @@ export class PolicyEngine {
     return { allowed: true, project, reason: null };
   }
 
-  canWriteProject(actor: UserConfig, projectId: string): boolean {
-    if (isChatProjectId(projectId)) return false;
-    const project = Object.hasOwn(this.#config.projects, projectId)
-      ? this.#config.projects[projectId]
-      : undefined;
-    if (project === undefined || project.hidden) return false;
-    if (!matchesAny(actor.projects, projectId)) return false;
-    return matchesAny(actor.write_projects, projectId);
-  }
-
   defaultProject(actor: UserConfig): ProjectEntry | null {
     const entries = this.availableProjects(actor);
     if (entries.length === 0) return this.chatEntry();
@@ -139,42 +117,6 @@ export class PolicyEngine {
 
   isGroupMentionRequired(): boolean {
     return this.#config.security.require_mention_in_group;
-  }
-
-  /**
-   * Resolve the final OpenCode permission ruleset for a user/project pair.
-   * Hidden projects are allowed here because plugins (for example Roleplay)
-   * switch to them internally; the plugin's agent still restricts its tools.
-   */
-  permissionsFor(message: IncomingMessage, projectId: string): PermissionDecision | null {
-    const actor = this.actor(message.userId);
-    if (actor === null) return null;
-    if (isChatProjectId(projectId)) {
-      const chat = this.chatEntry();
-      if (chat === null) return null;
-      const profile = { allowWeb: this.#config.chat.allow_web };
-      return {
-        ruleset: compileChatPermissionRuleset(profile),
-        effects: chatPermissionEffects(profile),
-        projectId,
-        writable: false,
-      };
-    }
-    const project = this.#config.projects[projectId];
-    if (project === undefined) return null;
-    const access = this.canUseProject(actor, projectId, { includeHidden: true });
-    if (!access.allowed) return null;
-    const writable = this.canWriteProject(actor, projectId);
-    const profile = {
-      writable,
-      shellRules: this.#config.security.shell_rules,
-    };
-    return {
-      ruleset: compilePermissionRuleset(profile),
-      effects: permissionEffects(profile),
-      projectId,
-      writable,
-    };
   }
 }
 

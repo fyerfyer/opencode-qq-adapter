@@ -1,6 +1,5 @@
 import type { ConversationRecord, RunRecord } from "../domain/conversation.js";
 import type { IncomingMessage } from "../domain/message.js";
-import type { PermissionRuleset } from "../domain/permission.js";
 import type { PluginConversationProfile } from "../plugins/sdk.js";
 
 export interface TokenTotals {
@@ -21,7 +20,6 @@ export interface ActiveRun {
   message: IncomingMessage;
   /** User text before plugin prompt injection. */
   rawText: string;
-  permissions: PermissionRuleset;
   /** Plugin-selected directory/agent/model for this run. */
   profile: PluginConversationProfile | null;
   abort: AbortController;
@@ -33,24 +31,11 @@ export interface ActiveRun {
   modelRef?: string | null;
   partialText: string;
   usage: RunUsage | null;
-  workspaceId: string | null;
-  workspacePath: string | null;
+  directory: string | null;
+  /** True when a running run was adopted after a bridge restart. */
+  recovering?: boolean;
   /** Final assistant text once the run completes. */
   replyText: string | null;
-}
-
-export interface PendingRun {
-  record: RunRecord;
-  message: IncomingMessage;
-  rawText: string;
-  permissions: PermissionRuleset;
-  profile: PluginConversationProfile | null;
-}
-
-export interface ChatState {
-  active: ActiveRun | null;
-  pending: PendingRun[];
-  draining: boolean;
 }
 
 export interface SubmitResult {

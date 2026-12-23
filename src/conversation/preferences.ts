@@ -3,7 +3,7 @@ import type { AppConfig } from "../config/schema.js";
 import type { AgentPort, AgentSession } from "../ports/agent.js";
 import type { StorePort } from "../ports/store.js";
 import type { ConversationMaintenance } from "./maintenance.js";
-import type { ChatRunQueue } from "./queue.js";
+import type { RunScheduler } from "./scheduler.js";
 
 export interface PreferenceResult {
   ok: boolean;
@@ -17,7 +17,7 @@ export class ConversationPreferences {
   readonly #agent: AgentPort;
   readonly #logger: Logger;
   readonly #maintenance: ConversationMaintenance;
-  readonly #queue: ChatRunQueue;
+  readonly #scheduler: RunScheduler;
 
   constructor(options: {
     config: AppConfig;
@@ -25,14 +25,14 @@ export class ConversationPreferences {
     agent: AgentPort;
     logger: Logger;
     maintenance: ConversationMaintenance;
-    queue: ChatRunQueue;
+    scheduler: RunScheduler;
   }) {
     this.#config = options.config;
     this.#store = options.store;
     this.#agent = options.agent;
     this.#logger = options.logger;
     this.#maintenance = options.maintenance;
-    this.#queue = options.queue;
+    this.#scheduler = options.scheduler;
   }
 
   async setModel(chatKey: string, model: string): Promise<PreferenceResult> {
@@ -145,10 +145,10 @@ export class ConversationPreferences {
     if (this.#maintenance.active) {
       return { ok: false, reason: "正在重载 OpenCode 配置，请稍后重试。" };
     }
-    if (this.#queue.active(chatKey) !== null) {
+    if (this.#scheduler.active(chatKey) !== null) {
       return { ok: false, reason: "当前有任务运行中，请先发送 !stop。" };
     }
-    if (this.#queue.pendingCount(chatKey) > 0) {
+    if (this.#store.runs.listByStatus("queued").some((run) => run.chatKey === chatKey)) {
       return { ok: false, reason: "当前还有排队任务，请先发送 !stop。" };
     }
     return null;

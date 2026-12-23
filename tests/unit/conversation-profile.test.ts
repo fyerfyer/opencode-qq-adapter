@@ -9,7 +9,6 @@ import { buildLogger } from "../../src/observability/logger.js";
 import { PluginHost } from "../../src/plugins/host.js";
 import { MessageSender } from "../../src/qq/sender.js";
 import { SqliteStore } from "../../src/store/sqlite.js";
-import { WorkspaceManager } from "../../src/workspace/manager.js";
 import {
   FakeAgent,
   FakeOneBot,
@@ -40,7 +39,6 @@ async function setup() {
   config.projects.demo = {
     ...demo,
     path: personas,
-    workspace: "none",
     agent: "build",
     model: "fake/model-b",
   };
@@ -57,7 +55,6 @@ async function setup() {
   const onebot = new FakeOneBot();
   const logger = buildLogger(config, { env: { NODE_ENV: "test", LOG_LEVEL: "silent" } });
   const sender = new MessageSender(onebot, config.qq, logger);
-  const workspaces = new WorkspaceManager({ config, store, logger });
   const plugins = new PluginHost({
     config,
     logger,
@@ -69,7 +66,6 @@ async function setup() {
   });
   await plugins.start();
   const manager = new ConversationManager(config, store, agent, sender, logger, {
-    workspaces,
     plugins,
   });
   disposers.push(async () => {
@@ -78,12 +74,12 @@ async function setup() {
     store.close();
     logger.flush?.();
   });
-  return { root, persona, config, store, agent, onebot, manager, workspaces };
+  return { root, persona, config, store, agent, onebot, manager };
 }
 
 describe("ConversationManager roleplay profile", () => {
-  it("runs in the profile directory without a workspace lock and uses project agent/model", async () => {
-    const { persona, store, agent, manager, workspaces } = await setup();
+  it("runs in the profile directory and uses project agent/model", async () => {
+    const { persona, store, agent, manager } = await setup();
     const message = makeIncomingMessage({ text: "raw hello" });
     const result = await manager.submit(message, "demo");
     expect(result.accepted).toBe(true);
@@ -94,9 +90,7 @@ describe("ConversationManager roleplay profile", () => {
       agent: "build",
       model: "fake/model-b",
     });
-    expect(store.conversations.get("private:20000")?.workspaceId).toBeNull();
-    expect(store.runs.listRecent("private:20000", 1)[0]?.workspaceId).toBeNull();
-    expect(workspaces.status("demo").workspace).toBeNull();
+    expect(store.conversations.get("private:20000")?.sessionId).toMatch(/^ses_fake_/);
   });
 
   it("sends plugin-planned reply segments and records raw user/assistant text", async () => {

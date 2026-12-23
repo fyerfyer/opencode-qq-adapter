@@ -1,7 +1,7 @@
-import { parseApprovalDecision } from "../approval/broker.js";
 import { isChatProjectId } from "../chat/project.js";
 import type { AuditRecord } from "../domain/audit.js";
-import { formatDiff, formatProjects, formatStatus, formatWorkspace, HELP_TEXT } from "./format.js";
+import { parseApprovalDecision } from "../opencode/permission-bridge.js";
+import { formatDiff, formatProjects, formatStatus, HELP_TEXT } from "./format.js";
 import { type ModelSource, resolveEffectiveModel } from "./model.js";
 import type { CommandHandler, RouterDeps } from "./types.js";
 
@@ -17,9 +17,6 @@ export const CORE_COMMAND_NAMES = new Set([
   "status",
   "stop",
   "diff",
-  "ws",
-  "workspace",
-  "sudo",
   "approvals",
   "approve",
   "reject",
@@ -75,7 +72,6 @@ export function createCommands(deps: RouterDeps): Map<string, CommandHandler> {
     const actor = deps.policy.actor(message.userId);
     if (actor === null) return;
     const projects = deps.policy.availableProjects(actor).map((entry) => entry.id);
-    const writable = projects.filter((project) => deps.policy.canWriteProject(actor, project));
     const chat = deps.policy.chatEntry();
     const text = [
       `QQ：${message.userId}`,
@@ -84,7 +80,6 @@ export function createCommands(deps: RouterDeps): Map<string, CommandHandler> {
       ...(message.chat.type === "group" ? [`群号：${message.chat.groupId ?? "-"}`] : []),
       `会话键：${message.chat.chatKey}`,
       `可用项目：${projects.length > 0 ? projects.join(", ") : "无"}`,
-      `可修改项目：${writable.length > 0 ? writable.join(", ") : "无（只能问答）"}`,
       `问答模式：${chat === null ? "未启用" : "@chat 可用"}`,
     ].join("\n");
     await deps.sender.reply(message.chat, message.id, text);
@@ -117,7 +112,11 @@ export function createCommands(deps: RouterDeps): Map<string, CommandHandler> {
       );
       return;
     }
-    const switched = deps.conversations.setProject(message.chat.chatKey, projectId, message.userId);
+    const switched = await deps.conversations.setProject(
+      message.chat.chatKey,
+      projectId,
+      message.userId,
+    );
     if (!switched.ok) {
       await deps.sender.reply(message.chat, message.id, switched.reason ?? "切换失败。");
       return;
@@ -127,7 +126,6 @@ export function createCommands(deps: RouterDeps): Map<string, CommandHandler> {
       actorQq: message.userId,
       chatKey: message.chat.chatKey,
       projectId,
-      workspaceId: null,
       action: "project.selected",
       detail: { path: allowed.project.path },
     });
@@ -143,14 +141,13 @@ export function createCommands(deps: RouterDeps): Map<string, CommandHandler> {
   commands.set("cd", useProject);
 
   commands.set("new", async ({ message }) => {
-    const result = deps.conversations.resetSession(message.chat.chatKey);
+    const result = await deps.conversations.resetSession(message.chat.chatKey);
     if (result.ok) {
       deps.audit.record({
         ts: Date.now(),
         actorQq: message.userId,
         chatKey: message.chat.chatKey,
         projectId: deps.conversations.getConversation(message.chat.chatKey)?.projectId ?? null,
-        workspaceId: null,
         action: "session.reset",
         detail: {},
       });
@@ -184,7 +181,6 @@ export function createCommands(deps: RouterDeps): Map<string, CommandHandler> {
       actorQq: message.userId,
       chatKey: message.chat.chatKey,
       projectId: deps.conversations.getConversation(message.chat.chatKey)?.projectId ?? null,
-      workspaceId: null,
       action: "run.stop_requested",
       detail: { stopped: result.stopped, queuedCleared: result.queuedCleared, rejected },
     });
@@ -197,133 +193,20 @@ export function createCommands(deps: RouterDeps): Map<string, CommandHandler> {
       await deps.sender.reply(message.chat, message.id, "还没有选择项目。请先发送 !use <项目>。");
       return;
     }
-    const result = await deps.conversations.diff(conversation.projectId, conversation.sessionId);
+    if (conversation.sessionId === null) {
+      await deps.sender.reply(message.chat, message.id, "当前会话尚未创建。");
+      return;
+    }
+    const result = await deps.conversations.diff(conversation.sessionId);
     deps.audit.record({
       ts: Date.now(),
       actorQq: message.userId,
       chatKey: message.chat.chatKey,
       projectId: conversation.projectId,
-      workspaceId: conversation.workspaceId,
-      action: "workspace.diff",
-      detail: {
-        files: result.session?.length ?? 0,
-        git: result.workspace.isGit,
-      },
+      action: "session.diff",
+      detail: { files: result.length },
     });
     await deps.sender.reply(message.chat, message.id, formatDiff(result));
-  });
-
-  const workspaceCommand: CommandHandler = async ({ message, args }) => {
-    const actor = deps.policy.actor(message.userId);
-    if (actor === null) return;
-    const sub = (args[0] ?? "").toLowerCase();
-    if (sub === "list") {
-      const entries = deps.policy.availableProjects(actor);
-      if (entries.length === 0) {
-        await deps.sender.reply(message.chat, message.id, "没有可用项目。");
-        return;
-      }
-      const lines = ["工作区："];
-      for (const entry of entries) {
-        const status = deps.conversations.workspaceStatus(entry.id);
-        const state =
-          status.workspace?.status === "locked"
-            ? `locked by ${status.lockedByChatKey ?? "?"}`
-            : (status.workspace?.status ?? "idle");
-        lines.push(`- ${entry.id}: ${entry.project.path} (${state})`);
-      }
-      await deps.sender.reply(message.chat, message.id, lines.join("\n"));
-      return;
-    }
-    if (sub === "clean") {
-      if (actor.role !== "owner") {
-        await deps.sender.reply(message.chat, message.id, "只有 owner 可以清理工作区。");
-        return;
-      }
-      if (!deps.sudo.isActive(message.userId)) {
-        await deps.sender.reply(
-          message.chat,
-          message.id,
-          `该操作需要先发送 !sudo <6位动态验证码> 授权（${deps.sudo.windowSeconds} 秒内有效）。`,
-        );
-        return;
-      }
-      const released = deps.conversations.cleanWorkspaces();
-      deps.audit.record({
-        ts: Date.now(),
-        actorQq: message.userId,
-        chatKey: message.chat.chatKey,
-        projectId: deps.conversations.getConversation(message.chat.chatKey)?.projectId ?? null,
-        workspaceId: null,
-        action: "workspace.cleanup",
-        detail: { released },
-      });
-      await deps.sender.reply(
-        message.chat,
-        message.id,
-        released > 0 ? `已释放 ${released} 个过期工作区锁。` : "没有需要清理的过期锁。",
-      );
-      return;
-    }
-
-    const conversation = deps.conversations.getConversation(message.chat.chatKey);
-    if (conversation === null) {
-      await deps.sender.reply(message.chat, message.id, "还没有选择项目。请先发送 !use <项目>。");
-      return;
-    }
-    const status = deps.conversations.workspaceStatus(conversation.projectId);
-    await deps.sender.reply(
-      message.chat,
-      message.id,
-      formatWorkspace(conversation.projectId, status, Date.now()),
-    );
-  };
-  commands.set("ws", workspaceCommand);
-  commands.set("workspace", workspaceCommand);
-
-  commands.set("sudo", async ({ message, args }) => {
-    const actor = deps.policy.actor(message.userId);
-    if (actor === null) return;
-    if (actor.role !== "owner") {
-      await deps.sender.reply(message.chat, message.id, "只有 owner 可以使用 !sudo。");
-      return;
-    }
-    if (message.chat.type !== "private") {
-      await deps.sender.reply(message.chat, message.id, "为安全起见，!sudo 只允许私聊使用。");
-      return;
-    }
-    if (!deps.sudo.enabled) {
-      await deps.sender.reply(message.chat, message.id, "2FA 未启用，无需 sudo 授权。");
-      return;
-    }
-    const code = args[0] ?? "";
-    if (!deps.sudo.verify(message.userId, code)) {
-      deps.audit.record({
-        ts: Date.now(),
-        actorQq: message.userId,
-        chatKey: message.chat.chatKey,
-        projectId: null,
-        workspaceId: null,
-        action: "sudo.denied",
-        detail: {},
-      });
-      await deps.sender.reply(message.chat, message.id, "验证码无效或已过期。");
-      return;
-    }
-    deps.audit.record({
-      ts: Date.now(),
-      actorQq: message.userId,
-      chatKey: message.chat.chatKey,
-      projectId: null,
-      workspaceId: null,
-      action: "sudo.granted",
-      detail: { windowSeconds: deps.sudo.windowSeconds },
-    });
-    await deps.sender.reply(
-      message.chat,
-      message.id,
-      `已授权 ${deps.sudo.windowSeconds} 秒危险操作窗口。`,
-    );
   });
 
   commands.set("approvals", async ({ message }) => {
@@ -411,7 +294,7 @@ export function createCommands(deps: RouterDeps): Map<string, CommandHandler> {
     const conversation = deps.conversations.getConversation(message.chat.chatKey);
     const sub = (args[0] ?? "").toLowerCase();
     if (sub === "list") {
-      const directory = workspaceDirectory(deps, message.chat.chatKey);
+      const directory = targetDirectory(deps, message.chat.chatKey);
       let models: Awaited<ReturnType<typeof deps.agent.listModels>>;
       try {
         models = await deps.agent.listModels(directory ?? undefined);
@@ -475,7 +358,6 @@ export function createCommands(deps: RouterDeps): Map<string, CommandHandler> {
         actorQq: message.userId,
         chatKey: message.chat.chatKey,
         projectId: conversation?.projectId ?? null,
-        workspaceId: conversation?.workspaceId ?? null,
         action: "conversation.model_changed",
         detail: { model },
       });
@@ -483,7 +365,7 @@ export function createCommands(deps: RouterDeps): Map<string, CommandHandler> {
       return;
     }
 
-    const directory = workspaceDirectory(deps, message.chat.chatKey);
+    const directory = targetDirectory(deps, message.chat.chatKey);
     const resolved = await resolveEffectiveModel({
       agent: deps.agent,
       config: deps.config,
@@ -502,7 +384,7 @@ export function createCommands(deps: RouterDeps): Map<string, CommandHandler> {
     if (actor === null) return;
     const conversation = deps.conversations.getConversation(message.chat.chatKey);
     if ((args[0] ?? "").toLowerCase() === "list") {
-      const directory = workspaceDirectory(deps, message.chat.chatKey);
+      const directory = targetDirectory(deps, message.chat.chatKey);
       let agents: Awaited<ReturnType<typeof deps.agent.listAgents>>;
       try {
         agents = await deps.agent.listAgents(directory ?? undefined);
@@ -545,7 +427,6 @@ export function createCommands(deps: RouterDeps): Map<string, CommandHandler> {
         actorQq: message.userId,
         chatKey: message.chat.chatKey,
         projectId: conversation?.projectId ?? null,
-        workspaceId: conversation?.workspaceId ?? null,
         action: "conversation.agent_changed",
         detail: { agent },
       });
@@ -572,7 +453,7 @@ export function createCommands(deps: RouterDeps): Map<string, CommandHandler> {
       await deps.sender.reply(message.chat, message.id, "还没有选择项目。请先发送 !use <项目>。");
       return;
     }
-    const directory = workspaceDirectory(deps, message.chat.chatKey);
+    const directory = targetDirectory(deps, message.chat.chatKey);
     if (directory === null) {
       await deps.sender.reply(message.chat, message.id, "当前项目目录不可用。");
       return;
@@ -611,7 +492,7 @@ export function createCommands(deps: RouterDeps): Map<string, CommandHandler> {
       await deps.sender.reply(message.chat, message.id, "用法：!switch <至少 4 位会话 ID 前缀>");
       return;
     }
-    const directory = workspaceDirectory(deps, message.chat.chatKey);
+    const directory = targetDirectory(deps, message.chat.chatKey);
     if (directory === null) {
       await deps.sender.reply(message.chat, message.id, "当前项目目录不可用。");
       return;
@@ -638,7 +519,6 @@ export function createCommands(deps: RouterDeps): Map<string, CommandHandler> {
       actorQq: message.userId,
       chatKey: message.chat.chatKey,
       projectId: conversation.projectId,
-      workspaceId: conversation.workspaceId,
       action: "conversation.session_switched",
       detail: { sessionId: session.id },
     });
@@ -652,14 +532,10 @@ export function createCommands(deps: RouterDeps): Map<string, CommandHandler> {
   return commands;
 }
 
-function workspaceDirectory(deps: RouterDeps, chatKey: string): string | null {
+function targetDirectory(deps: RouterDeps, chatKey: string): string | null {
   const conversation = deps.conversations.getConversation(chatKey);
   if (conversation === null) return null;
-  try {
-    return deps.workspaces.pathFor(conversation.projectId);
-  } catch {
-    return null;
-  }
+  return deps.config.projects[conversation.projectId]?.path ?? null;
 }
 
 function errorMessage(error: unknown): string {

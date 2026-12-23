@@ -54,7 +54,7 @@ export function hourlyRequestCount(store: StorePort, actorQq: number, now = Date
  * Enforces per-user rate limits and daily cost/token budgets.
  *
  * Budgets are cost-control, not a security boundary. The security boundary
- * remains the OpenCode permission ruleset.
+ * lives in OpenCode agent configuration.
  */
 export class QuotaService {
   readonly #config: AppConfig;

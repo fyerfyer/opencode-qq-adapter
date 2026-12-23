@@ -19,7 +19,6 @@ async function startApp(options: { chat?: boolean; projects?: string[] } = {}) {
   const config = makeTestConfig({ projectPath, chat: options.chat });
   if (options.projects !== undefined) {
     config.users["20000"].projects = [...options.projects];
-    config.users["20000"].write_projects = [];
   }
   config.server.port = 0;
   config.qq.progress_delay_ms = 60_000;
@@ -55,7 +54,7 @@ function messageEvent(text: string): Record<string, unknown> {
 
 describe("QQ management commands", () => {
   it("switches model/agent for a new session and restores an old session", async () => {
-    const { app, agent, onebot } = await startApp();
+    const { app, agent, onebot, projectPath } = await startApp();
     agent.answer = "ok";
 
     onebot.emit(messageEvent("!use demo"));
@@ -94,6 +93,7 @@ describe("QQ management commands", () => {
       3000,
       "new session",
     );
+    expect(agent.deletedSessions).toContain(firstSession);
     onebot.emit(messageEvent("second"));
     await waitFor(
       () => onebot.texts().filter((text) => text.includes("ok")).length >= 2,
@@ -104,16 +104,17 @@ describe("QQ management commands", () => {
     expect(secondSession).toBeTruthy();
     expect(secondSession).not.toBe(firstSession);
 
+    const tuiSession = await agent.createSession({ directory: projectPath, title: "tui session" });
     onebot.emit(messageEvent("!sessions"));
     await waitFor(() => onebot.texts().some((text) => text.includes("最近会话")), 3000, "sessions");
 
-    onebot.emit(messageEvent(`!switch ${String(firstSession).slice(0, 12)}`));
+    onebot.emit(messageEvent(`!switch ${tuiSession.id.slice(0, 12)}`));
     await waitFor(
       () => onebot.texts().some((text) => text.includes("已切换会话")),
       3000,
       "switch session",
     );
-    expect(app.conversations.getConversation("private:20000")?.sessionId).toBe(firstSession);
+    expect(app.conversations.getConversation("private:20000")?.sessionId).toBe(tuiSession.id);
   });
 
   it("tells the user when a prompt is queued behind an active run", async () => {
@@ -156,13 +157,7 @@ describe("QQ management commands", () => {
     expect(app.conversations.getConversation("private:20000")?.projectId).toBe("@chat");
     expect(agent.sessionInputs[0]?.directory).toBe(join(projectPath, ".qq-chat"));
     expect(agent.prompts[0]?.text).toBe("hello");
-    expect(agent.sessionInputs[0]?.permissions).toEqual(
-      expect.arrayContaining([
-        { action: "edit", resource: "*", effect: "deny" },
-        { action: "shell", resource: "*", effect: "deny" },
-        { action: "question", resource: "*", effect: "deny" },
-      ]),
-    );
+    expect(agent.sessionInputs[0]).not.toHaveProperty("permissions");
 
     onebot.emit(messageEvent("!use @chat"));
     await waitFor(
@@ -177,7 +172,6 @@ describe("QQ management commands", () => {
     app.config.users["30000"] = {
       role: "member",
       projects: ["demo"],
-      write_projects: [],
       limits: {},
     };
     onebot.emit({

@@ -1,9 +1,4 @@
-import type {
-  AgentPermissionRequest,
-  ApprovalDecision,
-  PermissionRuleset,
-} from "../domain/permission.js";
-import type { WorkspaceDiffFile } from "../domain/workspace.js";
+import type { AgentPermissionRequest, ApprovalDecision } from "../domain/permission.js";
 
 export interface AgentHealth {
   healthy: boolean;
@@ -18,7 +13,6 @@ export interface AgentSessionInput {
   title?: string;
   agent?: string | null;
   model?: string | null;
-  permissions?: PermissionRuleset;
 }
 
 export interface AgentSession {
@@ -100,6 +94,23 @@ export interface AgentModel {
   capabilities: AgentModelCapabilities | null;
 }
 
+export interface AgentGenerateInput {
+  prompt: string;
+  signal?: AbortSignal;
+}
+
+export interface AgentGenerateResult {
+  text: string;
+}
+
+export interface AgentDiffFile {
+  file: string;
+  status: "added" | "deleted" | "modified";
+  additions: number;
+  deletions: number;
+  patch?: string;
+}
+
 export interface AgentSummary {
   id: string;
   name: string;
@@ -119,7 +130,8 @@ export interface AgentPort {
   prompt(input: AgentPromptInput): Promise<AgentPromptReceipt>;
   waitForCompletion(sessionId: string, signal?: AbortSignal): Promise<void>;
   interrupt(sessionId: string): Promise<boolean>;
-  updatePermissions(sessionId: string, permissions: PermissionRuleset): Promise<void>;
+  /** Stateless single-shot generation without creating an OpenCode session. */
+  generateText(input: AgentGenerateInput): Promise<AgentGenerateResult>;
   listPermissions(sessionId: string): Promise<AgentPermissionRequest[]>;
   replyPermission(
     sessionId: string,
@@ -135,7 +147,7 @@ export interface AgentPort {
   listSessions(directory: string, limit?: number): Promise<AgentSession[]>;
   switchModel(sessionId: string, model: string): Promise<void>;
   switchAgent(sessionId: string, agent: string): Promise<void>;
-  getDiff(sessionId: string): Promise<WorkspaceDiffFile[]>;
+  getDiff(sessionId: string): Promise<AgentDiffFile[]>;
   subscribe(listener: (event: AgentEvent) => void): () => void;
   eventStatus(): AgentEventStatus;
   getLastError(): string | null;

@@ -1,14 +1,17 @@
 import type { AdminSessionRecord, AdminUserRecord } from "../domain/admin.js";
 import type { ApprovalRecord, ApprovalStatus } from "../domain/approval.js";
 import type { AuditRecord, DailyUsage } from "../domain/audit.js";
-import type { ConversationRecord, RunRecord, RunStatus } from "../domain/conversation.js";
+import type {
+  ConversationRecord,
+  RunPromptReceipt,
+  RunRecord,
+  RunStatus,
+} from "../domain/conversation.js";
 import type { ApprovalDecision } from "../domain/permission.js";
-import type { WorkspaceRecord } from "../domain/workspace.js";
 
 export interface ConversationRow {
   chat_key: string;
   project_id: string;
-  workspace_id: string | null;
   session_id: string | null;
   actor_qq: number | null;
   agent: string | null;
@@ -21,7 +24,6 @@ export interface RunRow {
   id: string;
   chat_key: string;
   project_id: string;
-  workspace_id: string | null;
   session_id: string | null;
   actor_qq: number | null;
   status: RunStatus;
@@ -30,22 +32,9 @@ export interface RunRow {
   stop_reason: string | null;
   error: string | null;
   usage_json: string | null;
-}
-
-export interface WorkspaceRow {
-  id: string;
-  project_id: string;
-  /** Legacy databases may contain older kinds; readers normalize to shared. */
-  kind: string;
-  path: string;
-  branch: string | null;
-  owner_chat_key: string | null;
-  /** Legacy databases may contain older statuses; readers normalize to idle. */
-  status: string;
-  locked_by_run_id: string | null;
-  lease_expires_at: number | null;
-  created_at: number;
-  last_used_at: number;
+  queue_seq: number | null;
+  payload_json: string | null;
+  prompt_receipt_json: string | null;
 }
 
 export interface ApprovalRow {
@@ -75,7 +64,6 @@ export interface AuditRow {
   actor_qq: number | null;
   chat_key: string | null;
   project_id: string | null;
-  workspace_id: string | null;
   action: string;
   detail_json: string;
 }
@@ -113,7 +101,6 @@ export function mapConversation(row: ConversationRow): ConversationRecord {
   return {
     chatKey: row.chat_key,
     projectId: row.project_id,
-    workspaceId: row.workspace_id,
     sessionId: row.session_id,
     actorQq: row.actor_qq,
     agent: row.agent,
@@ -128,7 +115,6 @@ export function mapRun(row: RunRow): RunRecord {
     id: row.id,
     chatKey: row.chat_key,
     projectId: row.project_id,
-    workspaceId: row.workspace_id,
     sessionId: row.session_id,
     actorQq: row.actor_qq,
     status: row.status,
@@ -137,23 +123,22 @@ export function mapRun(row: RunRow): RunRecord {
     stopReason: row.stop_reason,
     error: row.error,
     usageJson: row.usage_json,
+    queueSeq: row.queue_seq ?? null,
+    promptReceipt: parsePromptReceipt(row.prompt_receipt_json),
   };
 }
 
-export function mapWorkspace(row: WorkspaceRow): WorkspaceRecord {
-  return {
-    id: row.id,
-    projectId: row.project_id,
-    kind: "shared",
-    path: row.path,
-    branch: row.branch,
-    ownerChatKey: row.owner_chat_key,
-    status: row.status === "locked" ? "locked" : "idle",
-    lockedByRunId: row.locked_by_run_id,
-    leaseExpiresAt: row.lease_expires_at,
-    createdAt: row.created_at,
-    lastUsedAt: row.last_used_at,
-  };
+function parsePromptReceipt(value: string | null): RunPromptReceipt | null {
+  if (value === null) return null;
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (parsed === null || typeof parsed !== "object") return null;
+    const record = parsed as Record<string, unknown>;
+    if (typeof record.messageId !== "string" || typeof record.created !== "number") return null;
+    return { messageId: record.messageId, created: record.created };
+  } catch {
+    return null;
+  }
 }
 
 export function mapApproval(row: ApprovalRow): ApprovalRecord {
@@ -186,7 +171,6 @@ export function mapAudit(row: AuditRow): AuditRecord {
     actorQq: row.actor_qq,
     chatKey: row.chat_key,
     projectId: row.project_id,
-    workspaceId: row.workspace_id,
     action: row.action,
     detail: parseJson(row.detail_json),
   };

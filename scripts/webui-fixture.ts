@@ -101,21 +101,18 @@ const configSource = stringify({
     allowed_roots: [root],
     rate_limit: {},
     budgets: {},
-    admin_2fa: {},
   },
   default_project: "demo",
   users: {
-    "20000": { role: "owner", projects: ["*"], write_projects: ["*"] },
+    "20000": { role: "owner", projects: ["*"] },
   },
   projects: {
     demo: {
       path: projectPath,
-      workspace: "shared",
     },
     roleplay: {
       path: personasDir,
       description: "Roleplay personas",
-      workspace: "none",
       agent: "qq-code",
       hidden: true,
       managed_by: "roleplay",
@@ -142,7 +139,6 @@ const configSource = stringify({
       },
     },
   },
-  workspaces: { root: join(dataDir, "workspaces") },
   notifications: { owner_alerts: { enabled: false } },
   admin: { enabled: true, allow_remote: false, session_hours: 12, login_attempts: 20 },
   logging: { level: "warn" },
@@ -166,7 +162,6 @@ const store = new SqliteStore(":memory:");
 store.conversations.upsert({
   chatKey: "private:20000",
   projectId: "demo",
-  workspaceId: null,
   sessionId: null,
   actorQq: 20000,
   agent: null,

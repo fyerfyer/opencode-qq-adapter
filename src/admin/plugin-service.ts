@@ -439,15 +439,12 @@ export class AdminPluginService {
     }
   }
 
-  #record(
-    entry: Omit<AuditEntry, "ts" | "actorQq" | "chatKey" | "projectId" | "workspaceId">,
-  ): void {
+  #record(entry: Omit<AuditEntry, "ts" | "actorQq" | "chatKey" | "projectId">): void {
     this.#audit.record({
       ts: Date.now(),
       actorQq: null,
       chatKey: null,
       projectId: null,
-      workspaceId: null,
       ...entry,
     });
   }

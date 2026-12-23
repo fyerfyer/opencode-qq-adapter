@@ -108,18 +108,16 @@ describe("setup wizard", () => {
     });
     expect(loaded.config.version).toBe(2);
     expect(loaded.config.users["12345678"]?.role).toBe("owner");
-    expect(loaded.config.users["12345678"]?.write_projects).toEqual(["*"]);
+    expect(loaded.config.users["12345678"]).not.toHaveProperty("write_projects");
     expect(loaded.config.projects.demo?.path).toBe(result.projects[0]?.path);
     expect(loaded.config.default_project).toBe("demo");
     expect(loaded.config.storage.database_path.startsWith(result.dataDir)).toBe(true);
     expect(loaded.config.qq.progress_ack).toBe(false);
     expect(loaded.config.projects.demo).not.toHaveProperty("setup");
     expect(loaded.config.projects.demo).not.toHaveProperty("base_branch");
+    expect(loaded.config.projects.demo).not.toHaveProperty("workspace");
     expect(loaded.config.features).toEqual({ images: true, files: true, metrics: false });
-    expect(loaded.config.workspaces).toEqual({
-      lock_lease_ms: 120_000,
-      renew_interval_ms: 30_000,
-    });
+    expect(loaded.config).not.toHaveProperty("workspaces");
     expect(loaded.config.admin.enabled).toBe(true);
     expect(loaded.config.admin.allow_remote).toBe(false);
     expect(result.adminUrl).toBe("http://127.0.0.1:8787/admin");
@@ -451,7 +449,6 @@ describe("setup wizard", () => {
     });
     expect(loaded.config.projects.roleplay).toMatchObject({
       path: personasDir,
-      workspace: "none",
       hidden: true,
       managed_by: "roleplay",
       agent: "qq-code",
@@ -499,7 +496,6 @@ describe("setup wizard", () => {
     const projects = doc.projects as Record<string, unknown>;
     projects.custom = {
       path: customPath,
-      workspace: "shared",
       agent: null,
       model: null,
     };
@@ -518,63 +514,6 @@ describe("setup wizard", () => {
     expect(merged).toContain("roleplay:");
     const files = await readdir(dir);
     expect(files.some((file) => file.startsWith("config.yaml.bak."))).toBe(true);
-  });
-
-  it("upgrades a v1 config on --reconfigure without leaving group/policy keys", async () => {
-    const dir = await tempDir();
-    const configPath = join(dir, "config.yaml");
-    const dataDir = join(dir, "data");
-    await writeFile(
-      configPath,
-      `version: 1
-onebot:
-  url: ws://127.0.0.1:3001
-  access_token: test-token
-users:
-  "12345678":
-    role: owner
-    projects: ["*"]
-    policy: standard
-projects:
-  demo:
-    path: ${dir}
-    policy: standard
-    allowed_users: ["12345678"]
-groups:
-  "20001":
-    enabled: true
-    allowed_users: ["12345678"]
-policies:
-  standard:
-    read: allow
-`,
-      "utf8",
-    );
-    const result = await runSetup({
-      configPath,
-      dataDir,
-      ownerQq: "12345678",
-      projects: [{ id: "demo", path: dir }],
-      napcat: "skip",
-      agent: "default",
-      yes: true,
-      reconfigure: true,
-      skipPlugin: true,
-      skipDoctor: true,
-      output: () => undefined,
-    });
-    const source = await readFile(configPath, "utf8");
-    expect(source).not.toMatch(/^groups:/m);
-    expect(source).not.toMatch(/^policies:/m);
-    expect(source).not.toContain("policy:");
-    expect(source).not.toContain("allowed_users:");
-    const env = parseEnvFile(await readFile(result.envPath, "utf8"));
-    const loaded = await loadConfig(configPath, {
-      checkPaths: true,
-      env: { ...process.env, ...env },
-    });
-    expect(loaded.config.version).toBe(2);
-    expect(loaded.config.users["12345678"]?.write_projects).toEqual(["*"]);
   });
 
   it("uses a newly entered NapCat token when reconfiguring an existing env", async () => {

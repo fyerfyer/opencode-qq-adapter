@@ -8,7 +8,6 @@ import type { ActiveRun } from "../../src/conversation/types.js";
 import { buildLogger } from "../../src/observability/logger.js";
 import { MessageSender } from "../../src/qq/sender.js";
 import { SqliteStore } from "../../src/store/sqlite.js";
-import type { WorkspaceManager } from "../../src/workspace/manager.js";
 import { FakeAgent, FakeOneBot, makeIncomingMessage, makeTestConfig } from "../helpers/fakes.js";
 
 const disposers: Array<() => Promise<void>> = [];
@@ -21,7 +20,6 @@ afterEach(() => {
 async function setup(plan: ResolvedReplyPlan, providedOneBot?: FakeOneBot) {
   const root = await mkdtemp(join(tmpdir(), "qq-reply-plan-"));
   const config = makeTestConfig({ projectPath: root });
-  config.projects.demo.workspace = "none";
   const store = new SqliteStore(":memory:");
   const onebot = providedOneBot ?? new FakeOneBot();
   const logger = buildLogger(config, { env: { NODE_ENV: "test", LOG_LEVEL: "silent" } });
@@ -30,12 +28,6 @@ async function setup(plan: ResolvedReplyPlan, providedOneBot?: FakeOneBot) {
   agent.answer = "final answer";
   let finished: { replyText: string | null } | null = null;
   const executor = new RunExecutor(config, store, agent, sender, logger, {
-    workspaces: {
-      acquire: async () => {
-        throw new Error("workspace lock should not be used");
-      },
-      release: () => undefined,
-    } as unknown as WorkspaceManager,
     bindSession: () => undefined,
     unbindSession: () => undefined,
     formatReply: async () => plan,
@@ -56,7 +48,6 @@ function activeRun(): ActiveRun {
       id: "run_reply_plan",
       chatKey: "private:20000",
       projectId: "demo",
-      workspaceId: null,
       sessionId: null,
       actorQq: 20000,
       status: "queued",
@@ -68,7 +59,6 @@ function activeRun(): ActiveRun {
     },
     message: makeIncomingMessage({ text: "prompt" }),
     rawText: "prompt",
-    permissions: [],
     profile: null,
     abort: new AbortController(),
     stopRequested: false,
@@ -76,8 +66,7 @@ function activeRun(): ActiveRun {
     agentError: null,
     partialText: "",
     usage: null,
-    workspaceId: null,
-    workspacePath: null,
+    directory: null,
     replyText: null,
   };
 }

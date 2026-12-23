@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { App } from "../../src/app.js";
 import { buildLogger } from "../../src/observability/logger.js";
-import { generateTotp } from "../../src/security/totp.js";
 import { SqliteStore } from "../../src/store/sqlite.js";
 import { FakeAgent, FakeOneBot, makeTestConfig, waitFor } from "../helpers/fakes.js";
 
@@ -336,14 +335,13 @@ describe("Application + OneBot port contract", () => {
     expect(app.conversations.getConversation("private:20000")?.sessionId).toBeNull();
   });
 
-  it("switches projects, reports workspace state and shows diff", async () => {
+  it("switches projects, reports target directory and shows session diff", async () => {
     const agent = new FakeAgent();
     agent.answer = "done";
     const otherPath = await mkdtemp(join(tmpdir(), "qq-other-"));
     const { app, onebot } = await startApp(agent, (config) => {
       config.projects.other = {
         path: otherPath,
-        workspace: "shared",
         agent: null,
         model: null,
         hidden: false,
@@ -351,7 +349,6 @@ describe("Application + OneBot port contract", () => {
       config.users["20000"] = {
         role: "owner",
         projects: ["*"],
-        write_projects: ["*"],
         limits: {},
       };
     });
@@ -366,9 +363,9 @@ describe("Application + OneBot port contract", () => {
 
     onebot.emit(messageEvent(21, "!status"));
     await waitFor(
-      () => onebot.texts().some((text) => text.includes("工作区锁：idle")),
+      () => onebot.texts().some((text) => text.includes("目录：")),
       3000,
-      "workspace status",
+      "target status",
     );
     expect(onebot.texts().some((text) => text.includes(otherPath))).toBe(true);
 
@@ -391,44 +388,9 @@ describe("Application + OneBot port contract", () => {
 
     onebot.emit(messageEvent(24, "!ws"));
     await waitFor(
-      () => onebot.texts().some((text) => text.includes("类型：shared")),
+      () => onebot.texts().some((text) => text.includes("未知命令：!ws")),
       3000,
-      "workspace command",
-    );
-  });
-
-  it("requires a valid TOTP before dangerous owner commands", async () => {
-    const secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
-    const { onebot } = await startApp(new FakeAgent(), (config) => {
-      config.security.admin_2fa = {
-        enabled: true,
-        totp_secret: secret,
-        window_seconds: 300,
-        period_seconds: 30,
-        digits: 6,
-      };
-    });
-
-    onebot.emit(messageEvent(30, "!ws clean"));
-    await waitFor(
-      () => onebot.texts().some((text) => text.includes("需要先发送 !sudo")),
-      3000,
-      "sudo required",
-    );
-
-    const code = generateTotp(secret, Date.now());
-    onebot.emit(messageEvent(31, `!sudo ${code}`));
-    await waitFor(
-      () => onebot.texts().some((text) => text.includes("已授权")),
-      3000,
-      "sudo granted",
-    );
-
-    onebot.emit(messageEvent(32, "!ws clean"));
-    await waitFor(
-      () => onebot.texts().some((text) => text.includes("没有需要清理") || text.includes("已释放")),
-      3000,
-      "cleanup allowed",
+      "workspace command removed",
     );
   });
 

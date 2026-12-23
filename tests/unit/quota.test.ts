@@ -37,7 +37,6 @@ describe("QuotaService", () => {
     config.users["20000"] = {
       role: "member",
       projects: ["demo"],
-      write_projects: [],
       limits: { runs_per_hour: 10 },
     };
     for (let index = 0; index < 5; index += 1) quota.recordPrompt(20000, "demo");
@@ -50,18 +49,9 @@ describe("QuotaService", () => {
     config.users["20000"] = {
       role: "member",
       projects: ["demo"],
-      write_projects: [],
       limits: { runs_per_hour: null },
     };
     for (let index = 0; index < 5; index += 1) quota.recordPrompt(20000, "demo");
-    expect(quota.check(20000, "demo").allowed).toBe(true);
-  });
-
-  it("ignores the deprecated prompts-per-minute global limit", () => {
-    const { config, quota } = setup();
-    config.security.rate_limit = { prompts_per_minute: 1 };
-    quota.recordPrompt(20000, "demo");
-    quota.recordPrompt(20000, "demo");
     expect(quota.check(20000, "demo").allowed).toBe(true);
   });
 
@@ -92,7 +82,6 @@ describe("QuotaService", () => {
     config.users["20000"] = {
       role: "owner",
       projects: ["*"],
-      write_projects: [],
       limits: { runs_per_hour: null, daily_cost_usd: 0.5 },
     };
     quota.recordRunUsage(20000, "demo", { inputTokens: 0, outputTokens: 0, costUsd: 0.6 });

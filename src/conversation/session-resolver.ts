@@ -3,12 +3,27 @@ import { projectModels } from "../config/loader.js";
 import type { AppConfig } from "../config/schema.js";
 import type { ConversationRecord } from "../domain/conversation.js";
 import type { IncomingMessage } from "../domain/message.js";
-import type { PermissionRuleset } from "../domain/permission.js";
 import type { AgentPort, AgentSession } from "../ports/agent.js";
 import type { StorePort } from "../ports/store.js";
 import type { MessageSender } from "../qq/sender.js";
 import { isSessionMissing } from "./errors.js";
 import type { ActiveRun } from "./types.js";
+
+export const SESSION_TITLE_PREFIX = "qq:";
+
+/** Title marker used to prove a session was created by this bridge. */
+export function bridgeSessionTitle(chatKey: string, projectId: string): string {
+  return `${SESSION_TITLE_PREFIX}${chatKey} · ${projectId}`.slice(0, 120);
+}
+
+export function isBridgeOwnedSessionTitle(title: string | null, chatKey?: string): boolean {
+  if (title === null) return false;
+  if (chatKey !== undefined) {
+    const prefix = `${SESSION_TITLE_PREFIX}${chatKey}`;
+    return title === prefix || title.startsWith(`${prefix} · `) || title.startsWith(`${prefix} `);
+  }
+  return title.startsWith(SESSION_TITLE_PREFIX);
+}
 
 /** Resolve or create the persisted conversation and its OpenCode session. */
 export class SessionResolver {
@@ -32,29 +47,22 @@ export class SessionResolver {
     this.#logger = options.logger;
   }
 
-  ensureConversation(
-    chatKey: string,
-    projectId: string,
-    workspaceId: string | null,
-    actorQq: number,
-  ): ConversationRecord {
+  ensureConversation(chatKey: string, projectId: string, actorQq: number): ConversationRecord {
     const existing = this.#store.conversations.get(chatKey);
     const now = Date.now();
     if (existing !== null && existing.projectId === projectId) {
-      if (existing.actorQq !== actorQq || existing.workspaceId !== workspaceId) {
+      if (existing.actorQq !== actorQq) {
         this.#store.conversations.upsert({
           ...existing,
-          workspaceId,
           actorQq,
           lastActiveAt: now,
         });
       }
-      return { ...existing, workspaceId, actorQq, lastActiveAt: now };
+      return { ...existing, actorQq, lastActiveAt: now };
     }
     const record: ConversationRecord = {
       chatKey,
       projectId,
-      workspaceId,
       sessionId: null,
       actorQq,
       agent: null,
@@ -89,16 +97,11 @@ export class SessionResolver {
         );
       }
     }
-    const session = await this.createSession(conversation, directory, message, active.permissions);
+    const session = await this.createSession(conversation, directory);
     return { session, conversation: { ...conversation, sessionId: session.id } };
   }
 
-  async createSession(
-    conversation: ConversationRecord,
-    directory: string,
-    message: IncomingMessage,
-    permissions: PermissionRuleset,
-  ): Promise<AgentSession> {
+  async createSession(conversation: ConversationRecord, directory: string): Promise<AgentSession> {
     const project = this.#config.projects[conversation.projectId];
     if (project === undefined) {
       throw new Error(`Project '${conversation.projectId}' no longer exists`);
@@ -115,10 +118,9 @@ export class SessionResolver {
     }
     const session = await this.#agent.createSession({
       directory,
-      title: `${conversation.projectId} · QQ ${message.userId}`,
+      title: bridgeSessionTitle(conversation.chatKey, conversation.projectId),
       agent,
       model,
-      ...(permissions.length > 0 ? { permissions } : {}),
     });
     this.#store.conversations.setSession(conversation.chatKey, session.id, agent, explicitModel);
     return session;

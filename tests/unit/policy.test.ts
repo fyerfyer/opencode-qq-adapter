@@ -9,14 +9,14 @@ const config = configSchema.parse({
   onebot: { url: "ws://127.0.0.1:3001", access_token: "token" },
   default_project: "blog",
   users: {
-    "10001": { role: "owner", projects: ["*"], write_projects: ["*"] },
-    "10002": { role: "member", projects: ["blog", "infra"], write_projects: ["blog"] },
-    "10003": { role: "member", projects: ["blog"], write_projects: [] },
+    "10001": { role: "owner", projects: ["*"] },
+    "10002": { role: "member", projects: ["blog", "infra"] },
+    "10003": { role: "member", projects: ["blog"] },
   },
   projects: {
     blog: { path: "/tmp/blog" },
     infra: { path: "/tmp/infra" },
-    roleplay: { path: "/tmp/roleplay", workspace: "none", hidden: true, managed_by: "roleplay" },
+    roleplay: { path: "/tmp/roleplay", hidden: true, managed_by: "roleplay" },
   },
 });
 
@@ -71,16 +71,6 @@ describe("policy engine", () => {
       allowed: false,
       reason: "project_not_found",
     });
-    expect(policy.canWriteProject(owner, "constructor")).toBe(false);
-  });
-
-  it("uses write_projects as the writable allowlist", () => {
-    const writer = actorFor(10002);
-    const reader = actorFor(10003);
-    expect(policy.canWriteProject(writer, "blog")).toBe(true);
-    expect(policy.canWriteProject(writer, "infra")).toBe(false);
-    expect(policy.canWriteProject(reader, "blog")).toBe(false);
-    expect(policy.canWriteProject(actorFor(10001), "roleplay")).toBe(false);
   });
 
   it("resolves the configured default project only when it is visible", () => {
@@ -96,28 +86,5 @@ describe("policy engine", () => {
 
   it("requires a mention in groups according to the global switch", () => {
     expect(policy.isGroupMentionRequired()).toBe(config.security.require_mention_in_group);
-  });
-
-  it("compiles a writable project to edit allow and shell ask", () => {
-    const decision = policy.permissionsFor(message(10002), "blog");
-    expect(decision).not.toBeNull();
-    expect(decision?.writable).toBe(true);
-    expect(decision?.effects.read).toBe("allow");
-    expect(decision?.effects.edit).toBe("allow");
-    expect(decision?.effects.shell).toBe("ask");
-    expect(decision?.effects.external_directory).toBe("deny");
-  });
-
-  it("compiles a non-writable project to write denial without an approval prompt", () => {
-    const decision = policy.permissionsFor(message(10002), "infra");
-    expect(decision).not.toBeNull();
-    expect(decision?.writable).toBe(false);
-    expect(decision?.effects.edit).toBe("deny");
-    expect(decision?.effects.shell).toBe("deny");
-    expect(decision?.effects.read).toBe("allow");
-  });
-
-  it("returns null for projects the user cannot access", () => {
-    expect(policy.permissionsFor(message(10003), "infra")).toBeNull();
   });
 });

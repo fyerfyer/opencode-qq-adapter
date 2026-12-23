@@ -2,9 +2,8 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ApprovalBroker } from "../../src/approval/broker.js";
 import { buildLogger } from "../../src/observability/logger.js";
-import { PolicyEngine } from "../../src/policy/engine.js";
+import { PermissionBridge } from "../../src/opencode/permission-bridge.js";
 import { MessageSender } from "../../src/qq/sender.js";
 import { SqliteStore } from "../../src/store/sqlite.js";
 import {
@@ -28,12 +27,11 @@ async function setup(options: { timeoutMs?: number; startBroker?: boolean } = {}
   config.opencode.permission_timeout_ms = options.timeoutMs ?? 5000;
   const baseUser = config.users["20000"];
   if (baseUser === undefined) throw new Error("test config is missing user 20000");
-  config.users["10001"] = { ...baseUser, role: "owner", projects: ["*"], write_projects: ["*"] };
-  config.users["20000"] = { ...baseUser, role: "admin", projects: ["*"], write_projects: ["*"] };
+  config.users["10001"] = { ...baseUser, role: "owner", projects: ["*"] };
+  config.users["20000"] = { ...baseUser, role: "admin", projects: ["*"] };
   config.users["20001"] = {
     role: "member",
     projects: ["demo"],
-    write_projects: [],
     limits: {},
   };
 
@@ -42,15 +40,14 @@ async function setup(options: { timeoutMs?: number; startBroker?: boolean } = {}
   const onebot = new FakeOneBot();
   const logger = buildLogger(config, { env: { NODE_ENV: "test", LOG_LEVEL: "silent" } });
   const sender = new MessageSender(onebot, config.qq, logger);
-  const policy = new PolicyEngine(config);
-  const broker = new ApprovalBroker({ config, store, agent, sender, policy, logger });
+  const broker = new PermissionBridge({ config, store, agent, sender, logger });
   if (options.startBroker !== false) broker.start();
   disposers.push(async () => {
     await broker.stop();
     store.close();
     logger.flush?.();
   });
-  return { config, store, agent, onebot, sender, policy, broker };
+  return { config, store, agent, onebot, sender, broker };
 }
 
 async function seedSession(
@@ -62,7 +59,6 @@ async function seedSession(
   store.conversations.upsert({
     chatKey,
     projectId: "demo",
-    workspaceId: null,
     sessionId,
     actorQq: options.actorQq ?? 20000,
     agent: null,
@@ -74,7 +70,6 @@ async function seedSession(
     id: "run-1",
     chatKey,
     projectId: "demo",
-    workspaceId: null,
     sessionId,
     actorQq: options.actorQq ?? 20000,
     status: "running",
@@ -87,7 +82,7 @@ async function seedSession(
   return { chatKey, sessionId };
 }
 
-function firstPending(broker: ApprovalBroker, chatKey: string) {
+function firstPending(broker: PermissionBridge, chatKey: string) {
   const approval = broker.pending(chatKey)[0];
   if (approval === undefined) throw new Error(`no pending approval in ${chatKey}`);
   return approval;
@@ -116,7 +111,7 @@ function approvalMessage(chatKey = "private:20000", replyToId?: string) {
   });
 }
 
-describe("ApprovalBroker", () => {
+describe("PermissionBridge", () => {
   it("turns a permission.asked event into a QQ prompt and persists it", async () => {
     const { store, agent, onebot, broker } = await setup();
     await seedSession(store);
@@ -327,6 +322,57 @@ describe("ApprovalBroker", () => {
     expect(store.runs.get("run-1")?.status).toBe("interrupted");
   });
 
+  it("rejects a live OpenCode permission during restart reconciliation", async () => {
+    const { store, agent, broker } = await setup({ startBroker: false });
+    await seedSession(store);
+    store.runs.setStatus("run-1", "waiting_permission");
+    agent.pendingPermissions.set("per_restart", {
+      id: "per_restart",
+      sessionId: "ses_1",
+      action: "shell",
+      resources: ["npm test"],
+      save: [],
+      message: null,
+      metadata: null,
+    });
+    store.approvals.create({
+      id: "01RESTARTLIVEAPPROVAL000000",
+      shortId: "LIVE0001",
+      runId: "run-1",
+      chatKey: "private:20000",
+      actorQq: 20000,
+      projectId: "demo",
+      sessionId: "ses_1",
+      permissionId: "per_restart",
+      action: "shell",
+      resources: ["npm test"],
+      message: null,
+      status: "pending",
+      requestedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      repliedAt: null,
+      repliedBy: null,
+      decision: null,
+      qqMessageId: null,
+    });
+
+    broker.start();
+    await waitFor(
+      () => store.approvals.get("01RESTARTLIVEAPPROVAL000000")?.status === "cancelled",
+      2000,
+      "live approval cancelled",
+    );
+    expect(agent.permissionReplies).toEqual([
+      {
+        sessionId: "ses_1",
+        requestId: "per_restart",
+        decision: "reject",
+        message: "bridge_restart",
+      },
+    ]);
+    expect(store.runs.get("run-1")?.status).toBe("running");
+  });
+
   it("attributes child-session permissions to the parent conversation", async () => {
     const { store, agent, onebot, broker } = await setup();
     await seedSession(store);
@@ -422,7 +468,6 @@ describe("ApprovalBroker", () => {
     config.users["20002"] = {
       role: "admin",
       projects: ["*"],
-      write_projects: ["*"],
       limits: {},
     };
     await seedSession(store, { chatKey: "group:30001:20000", actorQq: 20000 });

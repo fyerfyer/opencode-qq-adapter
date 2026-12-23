@@ -158,6 +158,19 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX IF NOT EXISTS admin_sessions_user ON admin_sessions(username);
     `,
   },
+  {
+    version: 5,
+    sql: `
+      ALTER TABLE runs ADD COLUMN queue_seq INTEGER;
+      ALTER TABLE runs ADD COLUMN payload_json TEXT;
+      ALTER TABLE runs ADD COLUMN prompt_receipt_json TEXT;
+
+      DROP TABLE IF EXISTS workspaces;
+      ALTER TABLE conversations DROP COLUMN workspace_id;
+      ALTER TABLE runs DROP COLUMN workspace_id;
+      ALTER TABLE audit_log DROP COLUMN workspace_id;
+    `,
+  },
 ];
 
 /** Apply pending migrations in a single transaction per version. */

@@ -7,14 +7,13 @@ export function createAuditRepository(db: Database.Database): StorePort["audit"]
   return {
     record: (entry: AuditEntry): void => {
       db.prepare(
-        `INSERT INTO audit_log (ts, actor_qq, chat_key, project_id, workspace_id, action, detail_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO audit_log (ts, actor_qq, chat_key, project_id, action, detail_json)
+         VALUES (?, ?, ?, ?, ?, ?)`,
       ).run(
         entry.ts,
         entry.actorQq,
         entry.chatKey,
         entry.projectId,
-        entry.workspaceId,
         entry.action,
         safeJson(entry.detail),
       );

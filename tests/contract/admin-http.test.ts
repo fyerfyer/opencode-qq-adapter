@@ -48,7 +48,7 @@ async function startAdminApp(): Promise<AdminHarness> {
       security: { rate_limit: { runs_per_hour: 30 } },
       default_project: "demo",
       users: {
-        "20000": { role: "owner", projects: ["*"], write_projects: ["*"] },
+        "20000": { role: "owner", projects: ["*"] },
       },
       projects: {
         demo: {
@@ -144,7 +144,6 @@ async function access(harness: AdminHarness): Promise<{
   users: Array<{
     qq: string;
     note?: string;
-    write_projects: string[];
     hourlyLimit: number | null;
     hourlyUsage: number;
   }>;
@@ -300,7 +299,6 @@ describe("Admin HTTP API", () => {
       body: {
         role: "owner",
         projects: ["*"],
-        write_projects: ["*"],
         limits: { runs_per_hour: null },
       },
     });
@@ -324,14 +322,12 @@ describe("Admin HTTP API", () => {
       body: {
         role: "member",
         projects: ["demo"],
-        write_projects: [],
       },
     });
     expect(user.status).toBe(200);
     const hash = ((await user.json()) as { hash: string }).hash;
     snapshot = await access(harness);
     expect(snapshot.users.some((item) => item.qq === "20001")).toBe(true);
-    expect(snapshot.users.find((item) => item.qq === "20001")?.write_projects).toEqual([]);
 
     const project = await request(harness, "/admin/api/projects/other", {
       method: "PUT",

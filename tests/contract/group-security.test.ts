@@ -48,7 +48,6 @@ async function startApp(mutate: (config: ReturnType<typeof makeTestConfig>) => v
   config.users["20001"] = {
     role: "member",
     projects: ["demo"],
-    write_projects: [],
     limits: {},
   };
   mutate(config);
@@ -79,24 +78,16 @@ describe("Zero-config group chats", () => {
       store.conversations.get("group:30001:20001")?.sessionId,
     );
     expect(store.conversations.get("group:30001")).toBeNull();
-    expect(store.workspaces.get("shared:demo")?.status).toBe("idle");
   });
 
-  it("uses write_projects rather than group mode for write permissions", async () => {
+  it("does not inject bridge permission rulesets for group members", async () => {
     const { agent, onebot } = await startApp();
     onebot.emit(groupEvent({ id: 3, groupId: 30002, userId: 20000, text: "owner" }));
     await waitFor(() => agent.prompts.length === 1, 3000, "owner prompt");
     onebot.emit(groupEvent({ id: 4, groupId: 30002, userId: 20001, text: "member" }));
     await waitFor(() => agent.prompts.length === 2, 3000, "member prompt");
-
-    const ownerRules = agent.sessionInputs[0]?.permissions ?? [];
-    const memberRules = agent.sessionInputs[1]?.permissions ?? [];
-    const last = (rules: typeof ownerRules, action: string) =>
-      rules.filter((rule) => rule.action === action).at(-1)?.effect;
-    expect(last(ownerRules, "edit")).toBe("allow");
-    expect(last(ownerRules, "shell")).toBe("ask");
-    expect(last(memberRules, "edit")).toBe("deny");
-    expect(last(memberRules, "shell")).toBe("deny");
+    expect(agent.sessionInputs[0]).not.toHaveProperty("permissions");
+    expect(agent.sessionInputs[1]).not.toHaveProperty("permissions");
   });
 
   it("allows an authorized user in any group and ignores unknown users", async () => {

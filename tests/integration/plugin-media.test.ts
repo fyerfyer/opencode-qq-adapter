@@ -41,10 +41,10 @@ describe.skipIf(!enabled)("OpenCode plugin media integration", () => {
       storage: { database_path: ":memory:", inbox_dir: join(projectPath, ".inbox") },
       default_project: "demo",
       users: {
-        "20000": { role: "owner", projects: ["*"], write_projects: ["*"] },
+        "20000": { role: "owner", projects: ["*"] },
       },
       projects: {
-        demo: { path: projectPath, workspace: "shared" },
+        demo: { path: projectPath },
       },
     });
     const store = new SqliteStore(":memory:");
@@ -53,17 +53,14 @@ describe.skipIf(!enabled)("OpenCode plugin media integration", () => {
     const app = new App(config, { logger, store, onebot });
     try {
       await app.start();
-      const workspace = app.workspaces.status("demo").workspace;
       const session = await app.agent.createSession({
         directory: projectPath,
         title: "plugin e2e",
         model,
-        permissions: [{ action: "*", resource: "*", effect: "allow" }],
       });
       store.conversations.upsert({
         chatKey: "private:20000",
         projectId: "demo",
-        workspaceId: workspace?.id ?? null,
         sessionId: session.id,
         actorQq: 20000,
         agent: null,

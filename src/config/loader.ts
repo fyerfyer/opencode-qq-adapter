@@ -10,67 +10,6 @@ import { type AppConfig, configSchema, type ProjectConfig } from "./schema.js";
 
 const ENV_PATTERN = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
 
-const REMOVED_PROJECT_KEYS = ["setup", "base_branch"] as const;
-const REMOVED_FEATURE_KEYS = ["worktrees", "forms"] as const;
-const REMOVED_WORKSPACE_KEYS = [
-  "default_mode",
-  "root",
-  "idle_ttl_hours",
-  "max_per_project",
-  "cleanup",
-] as const;
-
-/**
- * Soft migration for configuration fields that no longer have an
- * implementation. Keeping this layer lets existing v2 YAML start with a
- * warning instead of failing schema validation. Remove it in the next minor
- * release.
- */
-function migrateRemovedConfigKeys(raw: unknown): {
-  value: unknown;
-  warnings: string[];
-} {
-  const warnings: string[] = [];
-  if (!isRecord(raw)) return { value: raw, warnings };
-  const value = structuredClone(raw);
-
-  if (isRecord(value.projects)) {
-    for (const [id, project] of Object.entries(value.projects)) {
-      if (!isRecord(project)) continue;
-      for (const key of REMOVED_PROJECT_KEYS) {
-        if (key in project) {
-          delete project[key];
-          warnings.push(`projects.${id}.${key} 已移除，配置值被忽略。`);
-        }
-      }
-      if (project.workspace === "per_user" || project.workspace === "worktree") {
-        warnings.push(`projects.${id}.workspace '${project.workspace}' 已移除，使用 shared。`);
-        project.workspace = "shared";
-      }
-    }
-  }
-
-  if (isRecord(value.features)) {
-    for (const key of REMOVED_FEATURE_KEYS) {
-      if (key in value.features) {
-        delete value.features[key];
-        warnings.push(`features.${key} 已移除，配置值被忽略。`);
-      }
-    }
-  }
-
-  if (isRecord(value.workspaces)) {
-    for (const key of REMOVED_WORKSPACE_KEYS) {
-      if (key in value.workspaces) {
-        delete value.workspaces[key];
-        warnings.push(`workspaces.${key} 已移除，配置值被忽略。`);
-      }
-    }
-  }
-
-  return { value, warnings };
-}
-
 export class ConfigError extends Error {
   readonly code: "read" | "yaml" | "env" | "schema" | "semantic";
   readonly details: string[];
@@ -144,9 +83,7 @@ export async function parseConfigSource(
     );
   }
   const normalized = normalizeNullSections(expanded);
-  const migrated = migrateRemovedConfigKeys(normalized);
-
-  const parsed = configSchema.safeParse(migrated.value);
+  const parsed = configSchema.safeParse(normalized);
   if (!parsed.success) {
     throw new ConfigError(
       "schema",
@@ -161,7 +98,7 @@ export async function parseConfigSource(
     config: parsed.data,
     path: absolutePath,
     baseDir,
-    warnings: [...migrated.warnings, ...warnings],
+    warnings,
   };
 }
 
@@ -206,7 +143,6 @@ const NULLABLE_SECTIONS = new Set([
   "users",
   "projects",
   "plugins",
-  "workspaces",
   "notifications",
   "owner_alerts",
   "admin",
@@ -215,7 +151,6 @@ const NULLABLE_SECTIONS = new Set([
   "qq",
   "chat",
   "storage",
-  "admin_2fa",
 ]);
 
 /** `key:` with only comments in YAML parses as null; treat known sections as empty objects. */
@@ -247,19 +182,6 @@ async function resolveAndValidate(
 ): Promise<string[]> {
   const warnings: string[] = [];
   const errors: string[] = [];
-
-  if (config.security.rate_limit.prompts_per_minute !== undefined) {
-    warnings.push(
-      "security.rate_limit.prompts_per_minute is deprecated and ignored; use users.<qq>.limits.runs_per_hour for the hourly quota.",
-    );
-  }
-  for (const [qq, user] of Object.entries(config.users)) {
-    if (user.limits?.prompts_per_minute !== undefined) {
-      warnings.push(
-        `users.${qq}.limits.prompts_per_minute is deprecated and ignored; use users.${qq}.limits.runs_per_hour.`,
-      );
-    }
-  }
 
   config.storage.database_path = resolvePath(baseDir, config.storage.database_path);
   config.storage.inbox_dir = resolvePath(baseDir, config.storage.inbox_dir);
@@ -350,37 +272,8 @@ async function resolveAndValidate(
         errors.push(`users.${qq}.projects references unknown project '${project}'`);
       }
     }
-    for (const project of user.write_projects) {
-      if (project !== "*" && !projectIds.has(project)) {
-        errors.push(`users.${qq}.write_projects references unknown project '${project}'`);
-        continue;
-      }
-      if (project !== "*" && !user.projects.includes("*") && !user.projects.includes(project)) {
-        errors.push(
-          `users.${qq}.write_projects includes '${project}' which is not in users.${qq}.projects`,
-        );
-      }
-    }
   }
 
-  for (const [id, project] of Object.entries(config.projects)) {
-    if (project.hidden && project.workspace !== "none") {
-      warnings.push(
-        `projects.${id} is hidden but does not use workspace: none; plugin profiles may not work as expected`,
-      );
-    }
-  }
-
-  if (config.workspaces.renew_interval_ms >= config.workspaces.lock_lease_ms) {
-    errors.push("workspaces.renew_interval_ms must be smaller than workspaces.lock_lease_ms");
-  }
-  if (config.security.admin_2fa.enabled) {
-    if (config.security.admin_2fa.totp_secret.trim().length === 0) {
-      errors.push("security.admin_2fa.enabled requires security.admin_2fa.totp_secret");
-    } else if (!isBase32(config.security.admin_2fa.totp_secret)) {
-      errors.push("security.admin_2fa.totp_secret must be a Base32 encoded TOTP secret");
-    }
-  }
   if (config.onebot.access_token === "") {
     warnings.push("onebot.access_token is empty; only use this for local testing");
   }
@@ -440,19 +333,10 @@ async function verifyPluginPath(path: string): Promise<string | undefined> {
   }
 }
 
-function isBase32(value: string): boolean {
-  const normalized = value.replace(/[\s-]/g, "").replace(/=+$/g, "").toUpperCase();
-  return normalized.length >= 16 && /^[A-Z2-7]+$/.test(normalized);
-}
-
 function isModelRef(value: string): boolean {
   const withoutVariant = value.split("#", 1)[0] ?? value;
   const slash = withoutVariant.indexOf("/");
   return slash > 0 && slash < withoutVariant.length - 1;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 export function projectModels(

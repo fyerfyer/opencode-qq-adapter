@@ -6,7 +6,6 @@ import { ConversationManager } from "../../src/conversation/manager.js";
 import { buildLogger } from "../../src/observability/logger.js";
 import { MessageSender } from "../../src/qq/sender.js";
 import { SqliteStore } from "../../src/store/sqlite.js";
-import { WorkspaceManager } from "../../src/workspace/manager.js";
 import {
   FakeAgent,
   FakeOneBot,
@@ -33,8 +32,7 @@ async function setup(delayMs: number, intervalMs = 30_000) {
   const onebot = new FakeOneBot();
   const logger = buildLogger(config, { env: { NODE_ENV: "test", LOG_LEVEL: "silent" } });
   const sender = new MessageSender(onebot, config.qq, logger);
-  const workspaces = new WorkspaceManager({ config, store, logger });
-  const manager = new ConversationManager(config, store, agent, sender, logger, { workspaces });
+  const manager = new ConversationManager(config, store, agent, sender, logger);
   disposers.push(async () => {
     await manager.shutdown();
     store.close();

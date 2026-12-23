@@ -36,6 +36,7 @@ opencode:
     manage_lifecycle: false
   default_agent: null
   default_model: null
+  max_concurrent_runs: 2
   prompt_timeout_ms: 1800000
   permission_timeout_ms: 120000
   event_reconnect_ms: 2000
@@ -46,19 +47,6 @@ security:
   allowed_roots:
     - ..
   require_mention_in_group: true
-  # Extra shell rules for writable projects. Shell commands ask for approval by
-  # default; these rules can allow safe read-only commands or deny dangerous ones.
-  shell_rules:
-    - pattern: "git status *"
-      effect: allow
-    - pattern: "git diff *"
-      effect: allow
-    - pattern: "git log *"
-      effect: allow
-    - pattern: "sudo *"
-      effect: deny
-    - pattern: "rm -rf *"
-      effect: deny
   max_prompt_chars: 8000
   max_images_per_message: 4
   max_image_bytes: 10485760
@@ -75,26 +63,16 @@ security:
     daily_cost_usd_per_user: 5
     daily_tokens_per_user: 2000000
     daily_cost_usd_per_project: 20
-  # Optional owner 2FA for bridge-side dangerous commands (!ws clean, ...).
-  # `!sudo <code>` opens a short private-chat-only elevation window.
-  admin_2fa:
-    enabled: false
-    totp_secret: ${QQ_ADMIN_TOTP_SECRET:-}
-    window_seconds: 300
-    period_seconds: 30
-    digits: 6
 
-# Project-less Q&A mode. The bridge injects a hidden @chat project and a
-# dedicated empty workspace. File writes, shell/execute and external directory
-# access are denied; users without any project permission can still chat.
+# Project-less Q&A mode. The bridge injects a hidden @chat target and a
+# dedicated empty directory. Configure a read-only OpenCode agent for it via
+# chat.agent if you want file/shell tools denied.
 chat:
   enabled: true
   # Defaults to <storage.database_path directory>/chat.
   # path: ~/.local/share/opencode-qq/chat
   agent: null
   model: null
-  # Allow webfetch/websearch in chat mode. File tools stay denied either way.
-  allow_web: true
 
 # The project selected when a user has several available projects.
 default_project: demo
@@ -103,16 +81,12 @@ users:
   "10001":
     role: owner
     projects: ["*"]
-    # Owner may modify every visible project. For a read-only owner, remove "*".
-    write_projects: ["*"]
   # Optional per-user limits. `runs_per_hour` overrides the global hourly
   # default (it may be higher) and `null` means unlimited. Daily budgets still
   # apply and can only tighten the global values.
   # "10002":
   #   role: member
   #   projects: ["demo"]
-  #   # Omit or use [] to allow Q&A only; writes are denied directly.
-  #   write_projects: ["demo"]
   #   limits:
   #     runs_per_hour: 10
   #     # runs_per_hour: null
@@ -127,18 +101,15 @@ projects:
     # Relative paths are resolved against this config file's directory.
     path: ..
     description: OpenCode QQ Adapter demo project
-    workspace: shared
     agent: null
     model: null
   # blog:
   #   path: /home/me/code/blog
   #   description: Personal blog
-  #   workspace: shared
   # Internal projects (created by plugins) set hidden: true and are excluded
   # from !projects, default-project pickers and the member project list.
   # roleplay:
   #   path: ~/.local/share/opencode-qq/plugins/roleplay/personas
-  #   workspace: none
   #   agent: qq-code
   #   hidden: true
   #   managed_by: roleplay
@@ -165,12 +136,6 @@ plugins: {}
 #     fallback_project: demo
 #     sticker_judge: tag
 #     memory_enabled: true
-
-workspaces:
-  # A run renews its lease while it is active. Leases are released on startup,
-  # so a bridge restart never leaves a shared workspace permanently locked.
-  lock_lease_ms: 120000
-  renew_interval_ms: 30000
 
 notifications:
   owner_alerts:

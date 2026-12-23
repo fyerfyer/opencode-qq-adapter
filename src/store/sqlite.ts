@@ -9,7 +9,6 @@ import { createConversationsRepository } from "./repositories/conversations.js";
 import { createRunsRepository } from "./repositories/runs.js";
 import { createSeenMessagesRepository } from "./repositories/seen-messages.js";
 import { createUsageRepository } from "./repositories/usage.js";
-import { createWorkspacesRepository } from "./repositories/workspaces.js";
 
 /**
  * SQLite-backed store façade.
@@ -21,7 +20,6 @@ export class SqliteStore implements StorePort {
   readonly #db: Database.Database;
 
   readonly conversations: StorePort["conversations"];
-  readonly workspaces: StorePort["workspaces"];
   readonly runs: StorePort["runs"];
   readonly approvals: StorePort["approvals"];
   readonly audit: StorePort["audit"];
@@ -33,7 +31,6 @@ export class SqliteStore implements StorePort {
     this.#db = openDatabase(path);
     applyMigrations(this.#db);
     this.conversations = createConversationsRepository(this.#db);
-    this.workspaces = createWorkspacesRepository(this.#db);
     this.runs = createRunsRepository(this.#db);
     this.approvals = createApprovalsRepository(this.#db);
     this.audit = createAuditRepository(this.#db);

@@ -24,7 +24,6 @@ export class MessageRouter {
         actorQq: message.userId,
         chatKey: message.chat.chatKey,
         projectId: null,
-        workspaceId: null,
         action: "access.denied",
         detail: { reason: decision.reason, textLength: message.text.length },
       });
@@ -171,12 +170,6 @@ export class MessageRouter {
       autoSelected = conversation === null;
     }
 
-    const permissions = policy.permissionsFor(message, projectId);
-    if (permissions === null) {
-      await sender.reply(message.chat, message.id, "项目配置已失效，请联系管理员。");
-      return;
-    }
-
     const quota = this.#deps.quota.check(message.userId, projectId);
     if (!quota.allowed) {
       this.#deps.audit.record({
@@ -184,7 +177,6 @@ export class MessageRouter {
         actorQq: message.userId,
         chatKey: message.chat.chatKey,
         projectId,
-        workspaceId: null,
         action: "prompt.rejected",
         detail: { reason: quota.reason, textLength: message.text.length },
       });
@@ -215,7 +207,7 @@ export class MessageRouter {
       images,
       ...(quote !== undefined ? { quote } : {}),
     };
-    const submitted = await conversations.submit(promptMessage, projectId, permissions.ruleset);
+    const submitted = await conversations.submit(promptMessage, projectId);
     if (!submitted.accepted) {
       if (submitted.reason !== undefined) {
         await sender.reply(message.chat, message.id, submitted.reason);
@@ -235,14 +227,12 @@ export class MessageRouter {
       actorQq: message.userId,
       chatKey: message.chat.chatKey,
       projectId,
-      workspaceId: null,
       action: "prompt.accepted",
       detail: {
         runId: submitted.runId,
         queued: submitted.queued,
         textLength: text.length,
         images: images.length,
-        writable: permissions.writable,
       },
     });
   }

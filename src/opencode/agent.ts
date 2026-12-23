@@ -1,10 +1,12 @@
 import type { Logger } from "pino";
 import type { AppConfig } from "../config/schema.js";
 import type { AgentPermissionRequest, ApprovalDecision } from "../domain/permission.js";
-import type { WorkspaceDiffFile } from "../domain/workspace.js";
 import type {
+  AgentDiffFile,
   AgentEvent,
   AgentEventStatus,
+  AgentGenerateInput,
+  AgentGenerateResult,
   AgentHealth,
   AgentMessage,
   AgentModel,
@@ -89,9 +91,6 @@ export class OpenCodeAgent implements AgentPort {
       ...(input.title ? { title: input.title } : {}),
       ...(input.agent ? { agent: input.agent } : {}),
       ...(model ? { model } : {}),
-      ...(input.permissions && input.permissions.length > 0
-        ? { permissions: input.permissions }
-        : {}),
     });
     this.#logger.info(
       {
@@ -151,16 +150,13 @@ export class OpenCodeAgent implements AgentPort {
     return result.interrupted;
   }
 
-  async updatePermissions(
-    sessionId: string,
-    permissions: NonNullable<AgentSessionInput["permissions"]>,
-  ): Promise<void> {
+  async generateText(input: AgentGenerateInput): Promise<AgentGenerateResult> {
     const client = await this.#getHealthyClient();
-    await client.session.update({ sessionID: sessionId, permissions });
-    this.#logger.debug(
-      { sessionId, rules: permissions.length },
-      "Applied session permission ruleset",
+    const response = await client.generate.text(
+      { prompt: input.prompt },
+      input.signal ? { signal: input.signal } : undefined,
     );
+    return { text: response.text };
   }
 
   async listPermissions(sessionId: string): Promise<AgentPermissionRequest[]> {
@@ -295,7 +291,7 @@ export class OpenCodeAgent implements AgentPort {
     await client.session.switchAgent({ sessionID: sessionId, agent });
   }
 
-  async getDiff(sessionId: string): Promise<WorkspaceDiffFile[]> {
+  async getDiff(sessionId: string): Promise<AgentDiffFile[]> {
     const client = await this.#service.getClient();
     const files = await client.session.diff({ sessionID: sessionId });
     return files.map((file) => ({

@@ -1,18 +1,7 @@
 import { z } from "zod";
 
-const effectSchema = z.enum(["allow", "ask", "deny"]);
-
-const shellRuleSchema = z
-  .object({
-    pattern: z.string().min(1),
-    effect: effectSchema,
-  })
-  .strict();
-
 export const limitsSchema = z
   .object({
-    /** @deprecated Frequency limiting is hourly only. Accepted for v2 configs. */
-    prompts_per_minute: z.number().int().positive().optional(),
     /** Hourly request cap. `null` disables the cap; omitted inherits the global default. */
     runs_per_hour: z.number().int().positive().nullable().optional(),
     daily_cost_usd: z.number().nonnegative().optional(),
@@ -26,8 +15,6 @@ export const userSchema = z
     role: z.enum(["owner", "admin", "member"]).default("member"),
     /** Projects this user may talk to. `*` grants every visible project. */
     projects: z.array(z.string().min(1)).default([]),
-    /** Subset of `projects` this user may modify; unlisted projects stay read-only. */
-    write_projects: z.array(z.string().min(1)).default([]),
     limits: limitsSchema,
     note: z.string().optional(),
   })
@@ -37,10 +24,9 @@ export const projectSchema = z
   .object({
     path: z.string().min(1),
     description: z.string().optional(),
-    workspace: z.enum(["shared", "none"]).default("shared"),
     agent: z.string().min(1).nullable().default(null),
     model: z.string().min(1).nullable().default(null),
-    /** Internal projects (for example a plugin workspace) stay out of user UI. */
+    /** Internal projects (for example a plugin target) stay out of user UI. */
     hidden: z.boolean().default(false),
     /** Audit/UI label for projects created by a plugin, e.g. `roleplay`. */
     managed_by: z.string().min(1).optional(),
@@ -49,8 +35,6 @@ export const projectSchema = z
 
 const rateLimitSchema = z
   .object({
-    /** @deprecated Frequency limiting is hourly only. Accepted for v2 configs. */
-    prompts_per_minute: z.number().int().positive().optional(),
     /** Default hourly request cap for users without their own limit. */
     runs_per_hour: z.number().int().positive().nullable().optional(),
   })
@@ -66,23 +50,10 @@ const budgetsSchema = z
   .strict()
   .prefault({});
 
-const admin2faSchema = z
-  .object({
-    enabled: z.boolean().default(false),
-    totp_secret: z.string().default(""),
-    window_seconds: z.number().int().min(30).default(300),
-    period_seconds: z.number().int().min(10).max(300).default(30),
-    digits: z.number().int().min(6).max(8).default(6),
-  })
-  .strict()
-  .prefault({});
-
 const securitySchema = z
   .object({
     allowed_roots: z.array(z.string().min(1)).default([]),
     require_mention_in_group: z.boolean().default(true),
-    /** Extra allow/ask/deny rules for shell commands in writable projects. */
-    shell_rules: z.array(shellRuleSchema).default([]),
     max_prompt_chars: z.number().int().positive().default(8000),
     max_images_per_message: z.number().int().nonnegative().default(4),
     max_image_bytes: z
@@ -105,7 +76,6 @@ const securitySchema = z
     allow_private_image_urls: z.boolean().default(false),
     rate_limit: rateLimitSchema,
     budgets: budgetsSchema,
-    admin_2fa: admin2faSchema,
   })
   .strict()
   .prefault({});
@@ -174,6 +144,8 @@ const opencodeSchema = z
     service: opencodeServiceSchema,
     default_agent: z.string().min(1).nullable().default(null),
     default_model: z.string().min(1).nullable().default(null),
+    /** Global concurrent stateful runs across all chats. */
+    max_concurrent_runs: z.number().int().min(1).default(2),
     prompt_timeout_ms: z
       .number()
       .int()
@@ -215,12 +187,10 @@ const chatSchema = z
   .object({
     /** Enable the built-in project-less Q&A mode. */
     enabled: z.boolean().default(true),
-    /** Dedicated empty workspace; defaults to <database dir>/chat. */
+    /** Dedicated empty target directory; defaults to <database dir>/chat. */
     path: z.string().min(1).nullable().default(null),
     agent: z.string().min(1).nullable().default(null),
     model: z.string().min(1).nullable().default(null),
-    /** Allow web search/fetch in chat mode. File and shell tools stay denied. */
-    allow_web: z.boolean().default(true),
   })
   .strict()
   .prefault({});
@@ -281,16 +251,6 @@ export const pluginsSchema = z
       .regex(/^[a-z][a-z0-9-]{0,63}$/, "plugin IDs must be lowercase letters, digits or dashes"),
     pluginConfigSchema,
   )
-  .prefault({});
-
-const workspacesSchema = z
-  .object({
-    /** How long a workspace lock survives without a renewal. */
-    lock_lease_ms: z.number().int().min(5000).default(120_000),
-    /** How often long-running runs renew their workspace lease. */
-    renew_interval_ms: z.number().int().min(1000).default(30_000),
-  })
-  .strict()
   .prefault({});
 
 const notificationsSchema = z
@@ -356,7 +316,6 @@ const configObjectSchema = z
       )
       .prefault({}),
     plugins: pluginsSchema,
-    workspaces: workspacesSchema,
     notifications: notificationsSchema,
     admin: adminSchema,
     logging: loggingSchema,
@@ -367,9 +326,9 @@ const configObjectSchema = z
   .strict();
 
 /**
- * Base V2 configuration. The built-in @chat project is materialized after
+ * Base V2 configuration. The built-in @chat target is materialized after
  * storage paths are resolved; keeping it in the project map lets the existing
- * session/workspace/audit/quota code paths work unchanged.
+ * session/audit/quota code paths work unchanged.
  */
 export const configSchema = configObjectSchema;
 
@@ -377,5 +336,3 @@ export type AppConfig = z.infer<typeof configSchema>;
 export type ProjectConfig = z.infer<typeof projectSchema>;
 export type UserConfig = z.infer<typeof userSchema>;
 export type PluginConfig = z.infer<typeof pluginConfigSchema>;
-export type PermissionEffect = z.infer<typeof effectSchema>;
-export type ShellRuleConfig = z.infer<typeof shellRuleSchema>;

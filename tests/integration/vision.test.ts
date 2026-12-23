@@ -37,7 +37,6 @@ describe.skipIf(!enabled)("OpenCode vision integration", () => {
         directory,
         title: "vision",
         model,
-        permissions: [{ action: "*", resource: "*", effect: "allow" }],
       });
       await agent.prompt({
         sessionId: session.id,

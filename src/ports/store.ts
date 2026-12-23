@@ -4,15 +4,20 @@ import type { AuditEntry, AuditRecord, DailyUsage } from "../domain/audit.js";
 import type {
   ConversationRecord,
   RunFinish,
+  RunPromptReceipt,
   RunRecord,
   RunStatus,
 } from "../domain/conversation.js";
-import type { WorkspaceRecord } from "../domain/workspace.js";
 
 export interface UsageDelta {
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
+}
+
+export interface ClaimedRun {
+  record: RunRecord;
+  payloadJson: string;
 }
 
 export interface StorePort {
@@ -26,27 +31,18 @@ export interface StorePort {
       agent: string | null,
       model: string | null,
     ): void;
-    setWorkspace(chatKey: string, workspaceId: string | null): void;
     list(): ConversationRecord[];
-  };
-  workspaces: {
-    ensure(record: WorkspaceRecord): void;
-    get(id: string): WorkspaceRecord | null;
-    getByProject(projectId: string): WorkspaceRecord | null;
-    list(projectId?: string): WorkspaceRecord[];
-    /** Atomically lock unless another live run holds the workspace. */
-    tryLock(id: string, runId: string, chatKey: string, now: number, expiresAt: number): boolean;
-    renew(id: string, runId: string, expiresAt: number): boolean;
-    unlock(id: string, runId: string | null, now: number): void;
-    /** Release every lock; used once at startup because one bridge owns the DB. */
-    recoverLocks(now: number): number;
-    releaseExpired(now: number): number;
   };
   runs: {
     create(record: RunRecord): void;
-    setStatus(id: string, status: RunStatus): void;
+    /** Persist an accepted run and its queue payload atomically. */
+    enqueue(record: RunRecord, payloadJson: string): void;
+    /** Claim the oldest queued run whose chat has no active run. */
+    claimNextQueued(): ClaimedRun | null;
+    getPayload(id: string): string | null;
     setSession(id: string, sessionId: string): void;
-    setWorkspace(id: string, workspaceId: string): void;
+    setPromptReceipt(id: string, receipt: RunPromptReceipt): void;
+    setStatus(id: string, status: RunStatus): void;
     finish(id: string, finish: RunFinish): void;
     get(id: string): RunRecord | null;
     activeForChat(chatKey: string): RunRecord | null;
@@ -54,8 +50,6 @@ export interface StorePort {
     listRecent(chatKey: string, limit: number): RunRecord[];
     listRecentAll(limit: number): RunRecord[];
     listByStatus(status: RunStatus): RunRecord[];
-    /** Mark runs left active by a previous process as interrupted. Returns affected rows. */
-    recoverActive(finishedAt: number): number;
   };
   approvals: {
     create(record: ApprovalRecord): void;

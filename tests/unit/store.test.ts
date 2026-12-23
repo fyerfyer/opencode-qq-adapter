@@ -1,5 +1,10 @@
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import type { ApprovalRecord } from "../../src/domain/approval.js";
+import { MIGRATIONS } from "../../src/store/migrations.js";
 import { SqliteStore } from "../../src/store/sqlite.js";
 
 function approval(overrides: Partial<ApprovalRecord> = {}): ApprovalRecord {
@@ -32,7 +37,6 @@ describe("SqliteStore M2 repositories", () => {
     store.conversations.upsert({
       chatKey: "private:20000",
       projectId: "demo",
-      workspaceId: null,
       sessionId: "ses_1",
       actorQq: 20000,
       agent: null,
@@ -74,7 +78,6 @@ describe("SqliteStore M2 repositories", () => {
       actorQq: 20000,
       chatKey: "private:20000",
       projectId: "demo",
-      workspaceId: null,
       action: "prompt.rejected",
       detail: { reason: "rate_limited" },
     });
@@ -111,32 +114,50 @@ describe("SqliteStore M2 repositories", () => {
     store.close();
   });
 
-  it("stores workspace locks, renews leases and recovers them", () => {
-    const store = new SqliteStore(":memory:");
-    store.workspaces.ensure({
-      id: "shared:demo",
-      projectId: "demo",
-      kind: "shared",
-      path: "/tmp/demo",
-      branch: null,
-      ownerChatKey: null,
-      status: "idle",
-      lockedByRunId: null,
-      leaseExpiresAt: null,
-      createdAt: 1,
-      lastUsedAt: 1,
+  it("migrates legacy databases by dropping workspaces and adding queue columns", async () => {
+    const root = await mkdtemp(join(tmpdir(), "qq-store-migrate-"));
+    const path = join(root, "legacy.db");
+    const raw = new Database(path);
+    raw.exec(
+      "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)",
+    );
+    for (const migration of MIGRATIONS.filter((item) => item.version <= 4)) {
+      raw.exec(migration.sql);
+      raw.exec(`INSERT INTO schema_migrations VALUES (${migration.version}, 1)`);
+    }
+    raw.exec(`
+      INSERT INTO conversations
+        (chat_key, project_id, workspace_id, session_id, actor_qq, agent, model, created_at, last_active_at)
+      VALUES ('private:1', 'demo', 'shared:demo', 'ses_old', 1, NULL, NULL, 1, 1);
+      INSERT INTO runs
+        (id, chat_key, project_id, workspace_id, session_id, actor_qq, status, started_at, finished_at, stop_reason, error, usage_json)
+      VALUES ('run_old', 'private:1', 'demo', 'shared:demo', 'ses_old', 1, 'completed', 1, 2, NULL, NULL, NULL);
+      INSERT INTO audit_log
+        (ts, actor_qq, chat_key, project_id, workspace_id, action, detail_json)
+      VALUES (1, 1, 'private:1', 'demo', 'shared:demo', 'legacy.event', '{}');
+    `);
+    raw.close();
+
+    const store = new SqliteStore(path);
+    expect(store.conversations.get("private:1")).toMatchObject({
+      sessionId: "ses_old",
+      actorQq: 1,
     });
-
-    expect(store.workspaces.tryLock("shared:demo", "run-1", "private:1", 1000, 5000)).toBe(true);
-    expect(store.workspaces.tryLock("shared:demo", "run-2", "private:2", 1000, 5000)).toBe(false);
-    expect(store.workspaces.renew("shared:demo", "run-1", 9000)).toBe(true);
-    expect(store.workspaces.get("shared:demo")?.leaseExpiresAt).toBe(9000);
-    expect(store.workspaces.releaseExpired(9001)).toBe(1);
-    expect(store.workspaces.get("shared:demo")?.status).toBe("idle");
-
-    expect(store.workspaces.tryLock("shared:demo", "run-3", "private:3", 1000, 5000)).toBe(true);
-    expect(store.workspaces.recoverLocks(2000)).toBe(1);
-    expect(store.workspaces.get("shared:demo")?.status).toBe("idle");
+    expect(store.runs.get("run_old")?.status).toBe("completed");
+    expect(store.audit.listRecent(10)[0]?.action).toBe("legacy.event");
     store.close();
+
+    const check = new Database(path);
+    const tables = check
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all() as Array<{ name: string }>;
+    expect(tables.map((table) => table.name)).not.toContain("workspaces");
+    const runColumns = check.prepare("PRAGMA table_info(runs)").all() as Array<{ name: string }>;
+    const names = runColumns.map((column) => column.name);
+    expect(names).toEqual(
+      expect.arrayContaining(["queue_seq", "payload_json", "prompt_receipt_json"]),
+    );
+    expect(names).not.toContain("workspace_id");
+    check.close();
   });
 });

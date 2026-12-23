@@ -8,7 +8,6 @@ import { AuditTrail } from "../../src/observability/audit.js";
 import { buildLogger } from "../../src/observability/logger.js";
 import { MessageSender } from "../../src/qq/sender.js";
 import { SqliteStore } from "../../src/store/sqlite.js";
-import { WorkspaceManager } from "../../src/workspace/manager.js";
 import { FakeAgent, FakeOneBot, makeTestConfig } from "../helpers/fakes.js";
 
 const PNG = Buffer.from(
@@ -32,23 +31,19 @@ async function setup() {
   const logger = buildLogger(config, { env: { NODE_ENV: "test", LOG_LEVEL: "silent" } });
   const sender = new MessageSender(onebot, config.qq, logger);
   const ownership = new SessionOwnership(store, agent, logger);
-  const workspaces = new WorkspaceManager({ config, store, logger });
   const audit = new AuditTrail(store, logger);
   const service = new PluginMediaService({
     config,
     store,
     ownership,
-    workspaces,
     sender,
     audit,
     logger,
   });
   ownership.start();
-  const workspace = workspaces.status("demo").workspace;
   store.conversations.upsert({
     chatKey: "private:20000",
     projectId: "demo",
-    workspaceId: workspace?.id ?? null,
     sessionId: "ses_1",
     actorQq: 20000,
     agent: null,
@@ -58,7 +53,6 @@ async function setup() {
   });
   disposers.push(() => {
     ownership.stop();
-    workspaces.releaseAll();
     store.close();
     logger.flush?.();
   });

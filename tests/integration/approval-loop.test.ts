@@ -46,7 +46,7 @@ describe.skipIf(!enabled)("Approval loop with real OpenCode", () => {
       storage: { database_path: ":memory:" },
       default_project: "demo",
       users: {
-        "20000": { role: "owner", projects: ["*"], write_projects: ["*"] },
+        "20000": { role: "owner", projects: ["*"] },
       },
       projects: { demo: { path: projectPath } },
     });

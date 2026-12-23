@@ -17,7 +17,6 @@ const IN_PLACE_SECTIONS = [
   "qq",
   "chat",
   "notifications",
-  "workspaces",
   "admin",
   "logging",
 ] as const;

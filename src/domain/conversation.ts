@@ -1,7 +1,6 @@
 export interface ConversationRecord {
   chatKey: string;
   projectId: string;
-  workspaceId: string | null;
   sessionId: string | null;
   /** QQ user that most recently used this conversation. */
   actorQq: number | null;
@@ -21,11 +20,15 @@ export type RunStatus =
   | "interrupted"
   | "rejected";
 
+export interface RunPromptReceipt {
+  messageId: string;
+  created: number;
+}
+
 export interface RunRecord {
   id: string;
   chatKey: string;
   projectId: string;
-  workspaceId: string | null;
   sessionId: string | null;
   /** QQ user that submitted this run. */
   actorQq: number | null;
@@ -35,6 +38,8 @@ export interface RunRecord {
   stopReason: string | null;
   error: string | null;
   usageJson: string | null;
+  queueSeq?: number | null;
+  promptReceipt?: RunPromptReceipt | null;
 }
 
 export interface RunFinish {

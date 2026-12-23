@@ -3,13 +3,9 @@ import { configSchema } from "../../src/config/schema.js";
 import type { ChatRef, OutgoingSegment } from "../../src/domain/chat.js";
 import type { ConversationRecord, RunRecord } from "../../src/domain/conversation.js";
 import type { IncomingMessage } from "../../src/domain/message.js";
+import type { AgentPermissionRequest, ApprovalDecision } from "../../src/domain/permission.js";
 import type {
-  AgentPermissionRequest,
-  ApprovalDecision,
-  PermissionRuleset,
-} from "../../src/domain/permission.js";
-import type { WorkspaceDiffFile } from "../../src/domain/workspace.js";
-import type {
+  AgentDiffFile,
   AgentEvent,
   AgentEventStatus,
   AgentHealth,
@@ -38,7 +34,6 @@ export class FakeAgent implements AgentPort {
   readonly messages = new Map<string, AgentMessage[]>();
   readonly prompts: AgentPromptInput[] = [];
   readonly interrupts: string[] = [];
-  readonly permissionUpdates: Array<{ sessionId: string; permissions: PermissionRuleset }> = [];
   readonly permissionReplies: Array<{
     sessionId: string;
     requestId: string;
@@ -48,7 +43,12 @@ export class FakeAgent implements AgentPort {
   readonly pendingPermissions = new Map<string, AgentPermissionRequest>();
   readonly listeners = new Set<(event: AgentEvent) => void>();
   readonly waiters = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
-  readonly diffs = new Map<string, WorkspaceDiffFile[]>();
+  readonly diffs = new Map<string, AgentDiffFile[]>();
+  readonly deletedSessions: string[] = [];
+  generateCalls: Array<{ prompt: string; signal?: AbortSignal }> = [];
+  utilityReply = "fake utility";
+  generateError: Error | null = null;
+  generateDelay: Promise<void> | null = null;
   readonly models: AgentModel[] = [
     {
       id: "fake/model-a",
@@ -127,6 +127,7 @@ export class FakeAgent implements AgentPort {
   }
 
   async deleteSession(sessionId: string): Promise<void> {
+    this.deletedSessions.push(sessionId);
     this.sessions.delete(sessionId);
     this.messages.delete(sessionId);
     this.pendingPermissions.delete(sessionId);
@@ -134,6 +135,8 @@ export class FakeAgent implements AgentPort {
 
   async prompt(input: AgentPromptInput): Promise<AgentPromptReceipt> {
     this.prompts.push(input);
+    const session = this.sessions.get(input.sessionId);
+    if (session !== undefined) session.idle = null;
     const created = Date.now();
     const message: AgentMessage = {
       id: `msg_fake_${++messageSequence}`,
@@ -200,8 +203,16 @@ export class FakeAgent implements AgentPort {
     return true;
   }
 
-  async updatePermissions(sessionId: string, permissions: PermissionRuleset): Promise<void> {
-    this.permissionUpdates.push({ sessionId, permissions });
+  async generateText(input: { prompt: string; signal?: AbortSignal }): Promise<{ text: string }> {
+    this.generateCalls.push(input);
+    if (this.generateDelay !== null) {
+      await this.generateDelay;
+    }
+    if (input.signal?.aborted === true) {
+      throw new Error("generate aborted");
+    }
+    if (this.generateError !== null) throw this.generateError;
+    return { text: this.utilityReply };
   }
 
   async listPermissions(sessionId: string): Promise<AgentPermissionRequest[]> {
@@ -276,7 +287,7 @@ export class FakeAgent implements AgentPort {
     session.agent = agent;
   }
 
-  async getDiff(sessionId: string): Promise<WorkspaceDiffFile[]> {
+  async getDiff(sessionId: string): Promise<AgentDiffFile[]> {
     return [...(this.diffs.get(sessionId) ?? [])];
   }
 
@@ -508,7 +519,6 @@ export function makeTestConfig(options: {
       [options.userQQ ?? "20000"]: {
         role: "owner",
         projects: ["*"],
-        write_projects: ["*"],
       },
     },
     projects: {

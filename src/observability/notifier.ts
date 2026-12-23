@@ -58,11 +58,10 @@ export class OwnerNotifier {
     }
   }
 
-  async startup(recoveredRuns: number, releasedWorkspaces: number): Promise<void> {
+  async startup(recoveredRuns: number): Promise<void> {
     if (!this.#config.notifications.owner_alerts.on_startup) return;
     const details = [
       recoveredRuns > 0 ? `${recoveredRuns} 个未完成任务已标记为 interrupted` : null,
-      releasedWorkspaces > 0 ? `${releasedWorkspaces} 个工作区锁已恢复` : null,
     ].filter((value): value is string => value !== null);
     await this.notify(["OpenCode QQ Adapter 已启动。", ...details].join("\n"), { key: "startup" });
   }

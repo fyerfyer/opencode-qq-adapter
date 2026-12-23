@@ -1,5 +1,4 @@
 import type { RunStatus } from "../domain/conversation.js";
-import type { WorkspaceManager } from "../workspace/manager.js";
 import type { ResolvedReplyPlan } from "./reply-plan.js";
 import type { ActiveRun, RunUsage } from "./types.js";
 
@@ -9,7 +8,6 @@ export interface RunMetadata {
 }
 
 export interface RunHooks {
-  workspaces: WorkspaceManager;
   bindSession(sessionId: string, active: ActiveRun): void;
   unbindSession(sessionId: string): void;
   formatReply?(active: ActiveRun, text: string): Promise<ResolvedReplyPlan | null>;

@@ -5,7 +5,7 @@ export interface ChatRef {
   /** QQ number of the message sender. */
   userId: number;
   groupId?: number;
-  /** Stable key used for conversation/workspace isolation. */
+  /** Stable key used for conversation isolation. */
   chatKey: string;
 }
 

@@ -19,13 +19,6 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import {
   Table,
@@ -90,7 +83,7 @@ export function ProjectsPage() {
     <div className="space-y-6">
       <PageHeader
         title="项目"
-        description="注册可供 QQ 成员使用的项目目录。成员能访问哪些项目、能修改哪些项目在「成员」页配置。"
+        description="注册可供 QQ 成员使用的项目目录。成员能访问哪些项目在「成员」页配置；工具写入权限由 OpenCode agent 配置控制。"
         actions={
           <>
             <Button variant="outline" size="sm" onClick={() => void refresh()}>
@@ -141,7 +134,6 @@ export function ProjectsPage() {
                 <TableRow>
                   <TableHead>ID</TableHead>
                   <TableHead>路径</TableHead>
-                  <TableHead>工作区</TableHead>
                   <TableHead>Agent / Model</TableHead>
                   <TableHead className="text-right">操作</TableHead>
                 </TableRow>
@@ -172,11 +164,6 @@ export function ProjectsPage() {
                       >
                         {project.path}
                       </code>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={project.workspace === "shared" ? "secondary" : "outline"}>
-                        {project.workspace}
-                      </Badge>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
                       <div>{project.agent ?? "默认 agent"}</div>
@@ -247,9 +234,6 @@ function ProjectDialog({
   const [id, setId] = useState(project?.id ?? "");
   const [path, setPath] = useState(project?.path ?? "");
   const [description, setDescription] = useState(project?.description ?? "");
-  const [workspace, setWorkspace] = useState<ProjectRecord["workspace"]>(
-    project?.workspace ?? "shared",
-  );
   const [agent, setAgent] = useState(project?.agent ?? "");
   const [model, setModel] = useState(project?.model ?? "");
   const [hidden, setHidden] = useState(project?.hidden ?? false);
@@ -271,20 +255,6 @@ function ProjectDialog({
               placeholder="blog"
               onChange={(event) => setId(event.target.value)}
             />
-          </Field>
-          <Field label="工作区模式">
-            <Select
-              value={workspace}
-              onValueChange={(value) => setWorkspace(value as ProjectRecord["workspace"])}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="shared">shared</SelectItem>
-                <SelectItem value="none">none（插件内部）</SelectItem>
-              </SelectContent>
-            </Select>
           </Field>
           <Field label="项目路径" className="sm:col-span-2">
             <Input
@@ -333,7 +303,6 @@ function ProjectDialog({
             onClick={() =>
               onSave(id.trim(), {
                 path: path.trim(),
-                workspace,
                 agent: agent.trim() === "" ? null : agent.trim(),
                 model: model.trim() === "" ? null : model.trim(),
                 ...(description.trim() !== "" ? { description: description.trim() } : {}),

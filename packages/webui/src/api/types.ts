@@ -31,7 +31,6 @@ export interface AuditRecord {
   actorQq: number | null;
   chatKey: string | null;
   projectId: string | null;
-  workspaceId: string | null;
   action: string;
   detail: unknown;
 }
@@ -60,7 +59,6 @@ export interface RunRecord {
   id: string;
   chatKey: string;
   projectId: string;
-  workspaceId: string | null;
   sessionId: string | null;
   actorQq: number | null;
   status: RunStatus;
@@ -109,7 +107,6 @@ export interface Overview {
   };
   counts: {
     conversations: number;
-    workspaces: number;
     pendingApprovals: number;
     activeRuns: number;
   };
@@ -124,12 +121,10 @@ export interface UserRecord {
   qq: string;
   role: "owner" | "admin" | "member";
   projects: string[];
-  write_projects: string[];
   note?: string;
   hourlyLimit: number | null;
   hourlyUsage: number;
   limits?: {
-    prompts_per_minute?: number;
     runs_per_hour?: number | null;
     daily_cost_usd?: number;
     daily_tokens?: number;
@@ -140,7 +135,6 @@ export interface ProjectRecord {
   id: string;
   path: string;
   description?: string;
-  workspace: "shared" | "none";
   agent: string | null;
   model: string | null;
   hidden: boolean;

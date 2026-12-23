@@ -1,13 +1,3 @@
-export type PermissionEffect = "allow" | "ask" | "deny";
-
-export interface PermissionRule {
-  action: string;
-  resource: string;
-  effect: PermissionEffect;
-}
-
-export type PermissionRuleset = PermissionRule[];
-
 /** OpenCode's reply values for a pending permission request. */
 export type ApprovalDecision = "once" | "always" | "reject";
 
@@ -20,10 +10,3 @@ export interface AgentPermissionRequest {
   message: string | null;
   metadata: Record<string, unknown> | null;
 }
-
-/** Effects ordered from least to most restrictive. */
-export const EFFECT_RANK: Record<PermissionEffect, number> = {
-  allow: 0,
-  ask: 1,
-  deny: 2,
-};

@@ -109,7 +109,6 @@ export class AdminService {
   readonly #conversations: ConversationManager;
   readonly #audit: AuditTrail;
   readonly #logger: Logger;
-  readonly #reloadConfig: () => Promise<ConfigReloadResult>;
   readonly #withPluginMaintenance: <T>(task: () => Promise<T>) => Promise<T>;
   readonly #disposeIdle: () => void;
   #pendingOpenCodeReload = false;
@@ -125,7 +124,6 @@ export class AdminService {
     this.#conversations = options.conversations;
     this.#audit = options.audit;
     this.#logger = options.logger;
-    this.#reloadConfig = options.reloadConfig;
     this.#withPluginMaintenance = options.withPluginMaintenance ?? ((task) => task());
     this.auth = new AdminAuth({
       store: options.store,
@@ -223,7 +221,6 @@ export class AdminService {
     ];
     const pendingApprovals = this.#store.approvals.listPending();
     const conversations = this.#store.conversations.list();
-    const workspaces = this.#store.workspaces.list();
     return {
       status,
       version: this.#version,
@@ -239,7 +236,6 @@ export class AdminService {
       },
       counts: {
         conversations: conversations.length,
-        workspaces: workspaces.length,
         pendingApprovals: pendingApprovals.length,
         activeRuns: activeRuns.length,
       },
@@ -316,7 +312,7 @@ export class AdminService {
     }, expectedHash);
     this.record({
       action: "admin.config.project.upserted",
-      detail: { id, path: project.path, workspace: project.workspace },
+      detail: { id, path: project.path },
     });
     return result;
   }
@@ -782,15 +778,12 @@ export class AdminService {
     }
   }
 
-  record(
-    entry: Omit<AuditEntry, "ts" | "actorQq" | "chatKey" | "projectId" | "workspaceId">,
-  ): void {
+  record(entry: Omit<AuditEntry, "ts" | "actorQq" | "chatKey" | "projectId">): void {
     this.#audit.record({
       ts: Date.now(),
       actorQq: null,
       chatKey: null,
       projectId: null,
-      workspaceId: null,
       ...entry,
     });
   }

@@ -126,7 +126,6 @@ export function generateConfigObject(options: {
       {
         path: resolve(project.path),
         description: project.id,
-        workspace: "shared",
         agent: null,
         model: null,
       },
@@ -159,6 +158,7 @@ export function generateConfigObject(options: {
       },
       default_agent: options.defaultAgent ?? null,
       default_model: null,
+      max_concurrent_runs: 2,
       prompt_timeout_ms: 1800000,
       permission_timeout_ms: 120000,
       event_reconnect_ms: 2000,
@@ -168,13 +168,6 @@ export function generateConfigObject(options: {
     security: {
       allowed_roots: allowedRoots,
       require_mention_in_group: true,
-      shell_rules: [
-        { pattern: "git status *", effect: "allow" },
-        { pattern: "git diff *", effect: "allow" },
-        { pattern: "git log *", effect: "allow" },
-        { pattern: "sudo *", effect: "deny" },
-        { pattern: "rm -rf *", effect: "deny" },
-      ],
       max_prompt_chars: 8000,
       max_images_per_message: 4,
       max_image_bytes: 10485760,
@@ -187,7 +180,6 @@ export function generateConfigObject(options: {
         daily_tokens_per_user: 2000000,
         daily_cost_usd_per_project: 20,
       },
-      admin_2fa: { enabled: false, totp_secret: "", window_seconds: 300 },
     },
     default_project: options.projects[0]?.id ?? null,
     chat: {
@@ -195,22 +187,16 @@ export function generateConfigObject(options: {
       path: join(options.dataDir, "chat"),
       agent: null,
       model: null,
-      allow_web: true,
     },
     users: {
       [options.ownerQq]: {
         role: "owner",
         projects: ["*"],
-        write_projects: ["*"],
         limits: { runs_per_hour: null },
       },
     },
     projects,
     plugins: {},
-    workspaces: {
-      lock_lease_ms: 120000,
-      renew_interval_ms: 30000,
-    },
     notifications: {
       owner_alerts: {
         enabled: true,
@@ -709,46 +695,8 @@ function mergeConfigSource(existing: string, generated: Record<string, unknown>)
     );
   }
   const current = document.toJS() as Record<string, unknown>;
-  stripRemovedV1Keys(document, current);
   mergeConfigValue(document, current, generated, []);
   return document.toString();
-}
-
-/** Remove fields that v2 replaced so `--reconfigure` can upgrade an old file. */
-function stripRemovedV1Keys(
-  document: ReturnType<typeof parseDocument>,
-  config: Record<string, unknown>,
-): void {
-  deleteIfPresent(document, ["groups"]);
-  deleteIfPresent(document, ["policies"]);
-  deleteIfPresent(document, ["security", "default_effect"]);
-  if (isRecord(config.users)) {
-    for (const qq of Object.keys(config.users)) {
-      deleteIfPresent(document, ["users", qq, "policy"]);
-    }
-  }
-  if (isRecord(config.projects)) {
-    for (const id of Object.keys(config.projects)) {
-      deleteIfPresent(document, ["projects", id, "policy"]);
-      deleteIfPresent(document, ["projects", id, "allowed_users"]);
-      deleteIfPresent(document, ["projects", id, "allowed_groups"]);
-      deleteIfPresent(document, ["projects", id, "setup"]);
-      deleteIfPresent(document, ["projects", id, "base_branch"]);
-    }
-  }
-  if (isRecord(config.features)) {
-    deleteIfPresent(document, ["features", "worktrees"]);
-    deleteIfPresent(document, ["features", "forms"]);
-  }
-  if (isRecord(config.workspaces)) {
-    for (const key of ["default_mode", "root", "idle_ttl_hours", "max_per_project", "cleanup"]) {
-      deleteIfPresent(document, ["workspaces", key]);
-    }
-  }
-}
-
-function deleteIfPresent(document: ReturnType<typeof parseDocument>, path: string[]): void {
-  if (document.hasIn(path)) document.deleteIn(path);
 }
 
 function mergeConfigValue(

@@ -1,9 +1,7 @@
 import type { Logger } from "pino";
 import type { AdminBootstrap } from "./admin/auth.js";
 import { AdminService } from "./admin/service.js";
-import { ApprovalBroker } from "./approval/broker.js";
-import { materializeChatProject } from "./chat/project.js";
-import { ensureChatWorkspace } from "./chat/workspace.js";
+import { ensureChatTarget, materializeChatProject } from "./chat/project.js";
 import { loadConfig } from "./config/loader.js";
 import { envFilesForConfig, loadEnvFiles } from "./config/paths.js";
 import { applyHotConfig, type ConfigReloadResult } from "./config/reload.js";
@@ -24,6 +22,7 @@ import { NapCatOneBotAdapter } from "./onebot/napcat.js";
 import { isMessageEvent, type OneBotEvent } from "./onebot/protocol.js";
 import { toIncomingMessage } from "./onebot/segments.js";
 import { OpenCodeAgent } from "./opencode/agent.js";
+import { PermissionBridge } from "./opencode/permission-bridge.js";
 import { PluginHost, type PluginReloadReport } from "./plugins/host.js";
 import { PolicyEngine } from "./policy/engine.js";
 import { QuotaService } from "./policy/quota.js";
@@ -33,10 +32,8 @@ import type { StorePort } from "./ports/store.js";
 import { MessageSender } from "./qq/sender.js";
 import { CORE_COMMAND_NAMES } from "./router/commands.js";
 import { MessageRouter } from "./router/router.js";
-import { SudoService } from "./security/sudo.js";
 import { SqliteStore } from "./store/sqlite.js";
 import { VERSION } from "./version.js";
-import { WorkspaceManager } from "./workspace/manager.js";
 
 export interface AppDependencies {
   logger?: Logger;
@@ -46,7 +43,6 @@ export interface AppDependencies {
   onebot?: OneBotPort;
   agent?: AgentPort;
   sender?: MessageSender;
-  workspaces?: WorkspaceManager;
   plugins?: PluginHost;
   media?: InboundMediaService;
   pluginMedia?: PluginMediaService;
@@ -69,15 +65,13 @@ export class App {
   readonly policy: PolicyEngine;
   readonly audit: AuditTrail;
   readonly quota: QuotaService;
-  readonly workspaces: WorkspaceManager;
   readonly plugins: PluginHost;
   readonly ownership: SessionOwnership;
   readonly media: InboundMediaService;
   readonly pluginMedia: PluginMediaService;
   readonly notifier: OwnerNotifier;
-  readonly sudo: SudoService;
   readonly conversations: ConversationManager;
-  readonly approvals: ApprovalBroker;
+  readonly permissionBridge: PermissionBridge;
   readonly router: MessageRouter;
   readonly health: HealthService;
   readonly admin: AdminService;
@@ -121,9 +115,6 @@ export class App {
     this.policy = new PolicyEngine(config);
     this.audit = new AuditTrail(this.store, this.logger);
     this.quota = new QuotaService({ config, store: this.store });
-    this.workspaces =
-      dependencies.workspaces ??
-      new WorkspaceManager({ config, store: this.store, logger: this.logger });
     let conversationsRef: ConversationManager | null = null;
     this.plugins =
       dependencies.plugins ??
@@ -138,7 +129,7 @@ export class App {
         agent: this.agent,
         withMaintenance: (task) => this.#withPluginMaintenance(task),
         sessionActions: {
-          setProject: ({ pluginId, chatKey, projectId, actorQq }) => {
+          setProject: async ({ pluginId, chatKey, projectId, actorQq }) => {
             const project = Object.hasOwn(this.config.projects, projectId)
               ? this.config.projects[projectId]
               : undefined;
@@ -155,13 +146,13 @@ export class App {
             const allowed = this.policy.canUseProject(actor, projectId, { includeHidden: true });
             if (!allowed.allowed) return { ok: false, reason: "没有该项目的访问权限。" };
             return (
-              conversationsRef?.setProject(chatKey, projectId, actorQq) ?? {
+              (await conversationsRef?.setProject(chatKey, projectId, actorQq)) ?? {
                 ok: false,
                 reason: "会话管理器尚未就绪。",
               }
             );
           },
-          reset: ({ pluginId, chatKey, actorQq }) => {
+          reset: async ({ pluginId, chatKey, actorQq }) => {
             const actor = this.policy.actor(actorQq);
             if (actor === null) return { ok: false, reason: "未授权用户。" };
             const conversation = conversationsRef?.getConversation(chatKey);
@@ -179,7 +170,7 @@ export class App {
             });
             if (!allowed.allowed) return { ok: false, reason: "没有该项目的访问权限。" };
             return (
-              conversationsRef?.resetSession(chatKey) ?? {
+              (await conversationsRef?.resetSession(chatKey)) ?? {
                 ok: false,
                 reason: "会话管理器尚未就绪。",
               }
@@ -195,7 +186,6 @@ export class App {
       new InboundMediaService({ config, onebot: this.onebot, logger: this.logger });
     this.notifier =
       dependencies.notifier ?? new OwnerNotifier({ config, sender, logger: this.logger });
-    this.sudo = new SudoService(config.security.admin_2fa);
     this.conversations = new ConversationManager(
       config,
       this.store,
@@ -205,7 +195,6 @@ export class App {
       {
         quota: this.quota,
         audit: this.audit,
-        workspaces: this.workspaces,
         plugins: this.plugins,
         onRunFailed: (active, error) => {
           void this.notifier.runFailed(active, error);
@@ -213,12 +202,11 @@ export class App {
       },
     );
     conversationsRef = this.conversations;
-    this.approvals = new ApprovalBroker({
+    this.permissionBridge = new PermissionBridge({
       config,
       store: this.store,
       agent: this.agent,
       sender,
-      policy: this.policy,
       audit: this.audit,
       logger: this.logger,
     });
@@ -228,7 +216,6 @@ export class App {
         config,
         store: this.store,
         ownership: this.ownership,
-        workspaces: this.workspaces,
         sender,
         audit: this.audit,
         logger: this.logger,
@@ -237,7 +224,7 @@ export class App {
       config,
       policy: this.policy,
       conversations: this.conversations,
-      approvals: this.approvals,
+      approvals: this.permissionBridge,
       quota: this.quota,
       audit: this.audit,
       quotes: this.quotes,
@@ -245,8 +232,6 @@ export class App {
       agent: this.agent,
       onebot: this.onebot,
       media: this.media,
-      workspaces: this.workspaces,
-      sudo: this.sudo,
       notifier: this.notifier,
       plugins: this.plugins,
       logger: this.logger,
@@ -295,20 +280,8 @@ export class App {
 
   async start(): Promise<void> {
     if (this.#started) return;
-    const recoveredWorkspaces = this.workspaces.recover();
-    if (recoveredWorkspaces > 0) {
-      this.audit.record({
-        ts: Date.now(),
-        actorQq: null,
-        chatKey: null,
-        projectId: null,
-        workspaceId: null,
-        action: "workspaces.recovered",
-        detail: { count: recoveredWorkspaces },
-      });
-    }
     this.audit.prune(this.config.logging.audit_retention_days);
-    ensureChatWorkspace(this.config.chat.enabled ? this.config.chat.path : null);
+    ensureChatTarget(this.config.chat.enabled ? this.config.chat.path : null);
     const prunedImages = await this.media.cleanupInbox().catch(() => 0);
     if (prunedImages > 0) this.logger.info({ prunedImages }, "Pruned expired inbox images");
     this.#unsubscribeOneBot = this.onebot.onEvent((event) => this.#onOneBotEvent(event));
@@ -319,8 +292,9 @@ export class App {
       if (adminBootstrap !== null) this.#announceAdmin(adminBootstrap);
       await this.agent.start();
       await this.plugins.start();
-      this.approvals.start();
+      await this.permissionBridge.start();
       await this.onebot.start();
+      await this.conversations.start();
     } catch (error) {
       this.logger.error({ err: error }, "Failed to start bridge");
       await this.stop();
@@ -330,7 +304,9 @@ export class App {
       () => {
         this.audit.prune(this.config.logging.audit_retention_days);
         void this.media.cleanupInbox().catch(() => 0);
-        this.workspaces.cleanup();
+        void this.conversations.cleanupOrphanSessions().catch((error) => {
+          this.logger.warn({ err: error }, "Orphan session sweep failed");
+        });
         this.quoteCache.prune();
       },
       60 * 60 * 1000,
@@ -344,12 +320,11 @@ export class App {
         httpPort: this.httpPort,
         onebotUrl: this.config.onebot.url,
         opencodeMode: this.config.opencode.service.mode,
-        recoveredWorkspaces,
         recoveredRuns: this.conversations.recoveredRuns,
       },
       "OpenCode QQ Adapter started",
     );
-    void this.notifier.startup(this.conversations.recoveredRuns, recoveredWorkspaces);
+    void this.notifier.startup(this.conversations.recoveredRuns);
   }
 
   /**
@@ -437,7 +412,7 @@ export class App {
     try {
       return await this.#withPluginMaintenance(async () => {
         const { applied, restartRequired } = applyHotConfig(this.config, loaded.config);
-        ensureChatWorkspace(this.config.chat.enabled ? this.config.chat.path : null);
+        ensureChatTarget(this.config.chat.enabled ? this.config.chat.path : null);
         this.admin.updateSettings();
         this.logger.level = this.config.logging.level;
         const warnings = [...loaded.warnings];
@@ -453,7 +428,6 @@ export class App {
           actorQq: null,
           chatKey: null,
           projectId: null,
-          workspaceId: null,
           action: "config.reloaded",
           detail: { applied, restartRequired, warnings, plugins: pluginReport },
         });
@@ -501,8 +475,8 @@ export class App {
       this.logger.warn({ err: error }, "HTTP shutdown failed");
     });
     this.admin.dispose();
-    await this.approvals.stop().catch((error) => {
-      this.logger.warn({ err: error }, "Approval broker shutdown failed");
+    await this.permissionBridge.stop().catch((error) => {
+      this.logger.warn({ err: error }, "Permission bridge shutdown failed");
     });
     await this.conversations.shutdown().catch((error) => {
       this.logger.warn({ err: error }, "Conversation manager shutdown failed");

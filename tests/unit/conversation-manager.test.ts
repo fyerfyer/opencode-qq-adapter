@@ -8,7 +8,6 @@ import { buildLogger } from "../../src/observability/logger.js";
 import type { PluginHost } from "../../src/plugins/host.js";
 import { MessageSender } from "../../src/qq/sender.js";
 import { SqliteStore } from "../../src/store/sqlite.js";
-import { WorkspaceManager } from "../../src/workspace/manager.js";
 import {
   FakeAgent,
   FakeOneBot,
@@ -24,18 +23,17 @@ afterEach(async () => {
   disposers.length = 0;
 });
 
-async function setup(maxQueued = 3, plugins?: PluginHost) {
+async function setup(maxQueued = 3, plugins?: PluginHost, maxConcurrent?: number) {
   const projectPath = await mkdtemp(join(tmpdir(), "qq-manager-"));
   const config = makeTestConfig({ projectPath, maxQueued });
+  if (maxConcurrent !== undefined) config.opencode.max_concurrent_runs = maxConcurrent;
   const store = new SqliteStore(":memory:");
   const agent = new FakeAgent();
   const onebot = new FakeOneBot();
   const logger = buildLogger(config, { env: { NODE_ENV: "test", LOG_LEVEL: "silent" } });
   const sender = new MessageSender(onebot, config.qq, logger);
-  const workspaces = new WorkspaceManager({ config, store, logger });
   const audit = new AuditTrail(store, logger);
   const manager = new ConversationManager(config, store, agent, sender, logger, {
-    workspaces,
     audit,
     ...(plugins !== undefined ? { plugins } : {}),
   });
@@ -111,7 +109,7 @@ describe("ConversationManager", () => {
     config.projects.demo.agent = "qq-code";
     config.projects.demo.model = "fake/model-b";
     addTestAgent(agent, "qq-code", "fake/model-c");
-    expect(manager.setProject("private:20000", "demo", 20000).ok).toBe(true);
+    expect((await manager.setProject("private:20000", "demo", 20000)).ok).toBe(true);
     expect((await manager.setModel("private:20000", "fake/model-a")).ok).toBe(true);
 
     await manager.submit(makeIncomingMessage({ text: "hello" }), "demo");
@@ -124,7 +122,7 @@ describe("ConversationManager", () => {
   it("does not overwrite an explicit conversation model with the session model at run completion", async () => {
     const { store, agent, manager } = await setup();
     agent.autoComplete = false;
-    expect(manager.setProject("private:20000", "demo", 20000).ok).toBe(true);
+    expect((await manager.setProject("private:20000", "demo", 20000)).ok).toBe(true);
     expect((await manager.setModel("private:20000", "fake/model-b")).ok).toBe(true);
     await manager.submit(makeIncomingMessage({ text: "hello" }), "demo");
     await waitFor(() => agent.prompts.length === 1, 3000, "prompt");
@@ -164,7 +162,7 @@ describe("ConversationManager", () => {
     const { config, store, agent, manager } = await setup();
     config.projects.demo.agent = "qq-code";
     addTestAgent(agent, "qq-code", "fake/model-a");
-    expect(manager.setProject("private:20000", "demo", 20000).ok).toBe(true);
+    expect((await manager.setProject("private:20000", "demo", 20000)).ok).toBe(true);
     expect((await manager.setModel("private:20000", "fake/model-b")).ok).toBe(true);
     await manager.submit(makeIncomingMessage({ text: "hello" }), "demo");
     await waitFor(() => agent.prompts.length === 1, 3000, "prompt");
@@ -241,22 +239,11 @@ describe("ConversationManager", () => {
     await manager.stop("private:20000");
   });
 
-  it("passes the permission ruleset to new sessions and refreshes it before each prompt", async () => {
-    const { store, agent, manager } = await setup();
-    const permissions = [
-      { action: "shell" as const, resource: "*" as const, effect: "ask" as const },
-      { action: "external_directory" as const, resource: "*" as const, effect: "deny" as const },
-    ];
-
-    await manager.submit(makeIncomingMessage({ id: "perm-1", text: "first" }), "demo", permissions);
+  it("creates sessions without bridge permission rulesets", async () => {
+    const { agent, manager } = await setup();
+    await manager.submit(makeIncomingMessage({ id: "perm-1", text: "first" }), "demo");
     await waitFor(() => agent.prompts.length === 1, 3000, "first prompt");
-    await waitFor(() => agent.permissionUpdates.length === 1, 3000, "permission update");
-
-    expect(agent.sessionInputs[0]?.permissions).toEqual(permissions);
-    expect(agent.permissionUpdates[0]).toEqual({
-      sessionId: store.conversations.get("private:20000")?.sessionId,
-      permissions,
-    });
+    expect(agent.sessionInputs[0]).not.toHaveProperty("permissions");
   });
 
   it("applies an agent default model to live sessions without pinning the conversation", async () => {
@@ -289,7 +276,7 @@ describe("ConversationManager", () => {
     expect(agent.switchedModels).toEqual([{ sessionId, model: "fake/model-a" }]);
   });
 
-  it("serializes runs from different chats that share a workspace", async () => {
+  it("serializes runs from different chats that share a target directory", async () => {
     const { config, agent, manager } = await setup();
     config.users["20001"] = { role: "owner", projects: ["*"] };
     agent.autoComplete = false;
@@ -316,18 +303,52 @@ describe("ConversationManager", () => {
 
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(agent.prompts).toHaveLength(1);
-    expect(manager.workspaceStatus("demo").workspace?.status).toBe("locked");
+    expect(manager.status("private:20001").activeRun?.status).toBe("running");
 
     const firstSession = manager.status("private:20000").activeRun?.sessionId ?? "";
     agent.complete(firstSession);
     await waitFor(() => agent.prompts.length === 2, 3000, "second prompt after release");
     const secondSession = manager.status("private:20001").activeRun?.sessionId ?? "";
     agent.complete(secondSession);
-    await waitFor(
-      () => manager.workspaceStatus("demo").workspace?.status === "idle",
-      3000,
-      "workspace released",
+    await waitForCompletedRun(manager, "private:20001");
+  });
+
+  it("limits global concurrent runs across chats and resumes queued chats", async () => {
+    const { config, agent, manager } = await setup(3, undefined, 1);
+    config.users["20001"] = { role: "owner", projects: ["*"] };
+    agent.autoComplete = false;
+
+    await manager.submit(
+      makeIncomingMessage({
+        id: "g1",
+        userId: 20000,
+        chat: { type: "private", userId: 20000, chatKey: "private:20000" },
+        text: "first",
+      }),
+      "demo",
     );
+    await waitFor(() => agent.prompts.length === 1, 3000, "first prompt");
+    await manager.submit(
+      makeIncomingMessage({
+        id: "g2",
+        userId: 20001,
+        chat: { type: "private", userId: 20001, chatKey: "private:20001" },
+        text: "second",
+      }),
+      "demo",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(agent.prompts).toHaveLength(1);
+    expect(manager.status("private:20001").activeRun).toBeNull();
+    expect(manager.status("private:20001").queued).toBe(1);
+
+    const firstSession = manager.status("private:20000").activeRun?.sessionId ?? "";
+    agent.complete(firstSession);
+    await waitFor(() => agent.prompts.length === 2, 3000, "second prompt after global slot");
+    const secondSession = manager.status("private:20001").activeRun?.sessionId ?? "";
+    agent.complete(secondSession);
+    await waitForCompletedRun(manager, "private:20000");
+    await waitForCompletedRun(manager, "private:20001");
   });
 
   it("reports a failed run to QQ", async () => {

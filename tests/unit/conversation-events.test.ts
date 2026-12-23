@@ -8,7 +8,6 @@ function activeRun(): ActiveRun {
       id: "run",
       chatKey: "private:1",
       projectId: "demo",
-      workspaceId: null,
       sessionId: "ses_1",
       actorQq: 1,
       status: "running",
@@ -29,15 +28,12 @@ function activeRun(): ActiveRun {
       receivedAt: 1,
       raw: {},
     },
-    permissions: [],
     abort: new AbortController(),
     stopRequested: false,
     interrupted: false,
     agentError: null,
     partialText: "",
     usage: null,
-    workspaceId: null,
-    workspacePath: null,
   };
 }
 

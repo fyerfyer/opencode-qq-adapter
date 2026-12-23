@@ -20,12 +20,10 @@ export function createConversationsRepository(db: Database.Database): StorePort[
     upsert: (record: ConversationRecord): void => {
       db.prepare(
         `INSERT INTO conversations
-           (chat_key, project_id, workspace_id, session_id, actor_qq, agent, model,
-            created_at, last_active_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (chat_key, project_id, session_id, actor_qq, agent, model, created_at, last_active_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(chat_key) DO UPDATE SET
            project_id = excluded.project_id,
-           workspace_id = excluded.workspace_id,
            session_id = excluded.session_id,
            actor_qq = excluded.actor_qq,
            agent = excluded.agent,
@@ -34,7 +32,6 @@ export function createConversationsRepository(db: Database.Database): StorePort[
       ).run(
         record.chatKey,
         record.projectId,
-        record.workspaceId,
         record.sessionId,
         record.actorQq,
         record.agent,
@@ -54,11 +51,6 @@ export function createConversationsRepository(db: Database.Database): StorePort[
          SET session_id = ?, agent = ?, model = ?, last_active_at = ?
          WHERE chat_key = ?`,
       ).run(sessionId, agent, model, Date.now(), chatKey);
-    },
-    setWorkspace: (chatKey: string, workspaceId: string | null): void => {
-      db.prepare(
-        "UPDATE conversations SET workspace_id = ?, last_active_at = ? WHERE chat_key = ?",
-      ).run(workspaceId, Date.now(), chatKey);
     },
     list: (): ConversationRecord[] => {
       const rows = db

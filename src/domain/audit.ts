@@ -3,7 +3,6 @@ export interface AuditEntry {
   actorQq: number | null;
   chatKey: string | null;
   projectId: string | null;
-  workspaceId: string | null;
   action: string;
   detail: unknown;
 }

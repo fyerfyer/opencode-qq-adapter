@@ -1,16 +1,15 @@
 import type { Stats } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, resolve } from "node:path";
 import type { Logger } from "pino";
 import type { AppConfig } from "../config/schema.js";
 import type { SessionOwnership } from "../conversation/ownership.js";
 import { type ChatRef, chatFromKey, textSegment } from "../domain/chat.js";
 import type { ConversationRecord } from "../domain/conversation.js";
-import type { WorkspaceRecord } from "../domain/workspace.js";
 import type { AuditTrail } from "../observability/audit.js";
 import type { StorePort } from "../ports/store.js";
 import type { MessageSender } from "../qq/sender.js";
-import type { WorkspaceManager } from "../workspace/manager.js";
+import { isPathInside } from "../util/path.js";
 import { detectImageType, formatBytes } from "./image.js";
 import { isSensitiveFile } from "./sensitive.js";
 
@@ -40,7 +39,6 @@ export interface PluginMediaOptions {
   config: AppConfig;
   store: StorePort;
   ownership: SessionOwnership;
-  workspaces: WorkspaceManager;
   sender: MessageSender;
   audit: AuditTrail;
   logger: Logger;
@@ -52,15 +50,12 @@ interface ResolvedTarget {
   chat: ChatRef;
   target: string;
   info: Stats;
-  workspace: WorkspaceRecord | null;
 }
 
 /** Handles the OpenCode plugin callbacks that let an agent push media to QQ. */
 export class PluginMediaService {
   readonly #config: AppConfig;
-  readonly #store: StorePort;
   readonly #ownership: SessionOwnership;
-  readonly #workspaces: WorkspaceManager;
   readonly #sender: MessageSender;
   readonly #audit: AuditTrail;
   readonly #logger: Logger;
@@ -68,9 +63,7 @@ export class PluginMediaService {
 
   constructor(options: PluginMediaOptions) {
     this.#config = options.config;
-    this.#store = options.store;
     this.#ownership = options.ownership;
-    this.#workspaces = options.workspaces;
     this.#sender = options.sender;
     this.#audit = options.audit;
     this.#logger = options.logger;
@@ -105,7 +98,6 @@ export class PluginMediaService {
       actorQq: resolved.conversation.actorQq,
       chatKey: resolved.conversation.chatKey,
       projectId: resolved.conversation.projectId,
-      workspaceId: resolved.workspace?.id ?? resolved.conversation.workspaceId,
       action: "media.image_sent",
       detail: {
         sessionId: input.sessionId,
@@ -116,11 +108,7 @@ export class PluginMediaService {
       },
     });
     this.#logger.info(
-      {
-        sessionId: input.sessionId,
-        chatKey: resolved.conversation.chatKey,
-        bytes: buffer.length,
-      },
+      { sessionId: input.sessionId, chatKey: resolved.conversation.chatKey, bytes: buffer.length },
       "Sent image to QQ via plugin",
     );
     return { messageId: sent.messageId ?? "" };
@@ -142,9 +130,6 @@ export class PluginMediaService {
     }
 
     const name = basename(resolved.target);
-    // NapCat may run in a different container and cannot read host paths.
-    // The OneBot/NapCat resource parser accepts `base64://` for uploads, so
-    // send the bytes instead of a host absolute path.
     const buffer = await readFile(resolved.target);
     await this.#sender.sendFile(resolved.chat, `base64://${buffer.toString("base64")}`, name);
 
@@ -163,7 +148,6 @@ export class PluginMediaService {
       actorQq: resolved.conversation.actorQq,
       chatKey: resolved.conversation.chatKey,
       projectId: resolved.conversation.projectId,
-      workspaceId: resolved.workspace?.id ?? resolved.conversation.workspaceId,
       action: "media.file_sent",
       detail: {
         sessionId: input.sessionId,
@@ -187,7 +171,6 @@ export class PluginMediaService {
     if (sessionId.length === 0 || requestedPath.trim().length === 0) {
       throw new PluginMediaError(400, "sessionId and path are required");
     }
-
     const owner = this.#ownership.resolve(sessionId);
     if (owner === null) {
       throw new PluginMediaError(404, "Session is not owned by this bridge");
@@ -201,19 +184,26 @@ export class PluginMediaService {
     if (chat === null) {
       throw new PluginMediaError(404, "Conversation target is invalid");
     }
-
-    const workspace =
-      (conversation.workspaceId ? this.#store.workspaces.get(conversation.workspaceId) : null) ??
-      this.#store.workspaces.getByProject(conversation.projectId);
-    const workspacePath = workspace?.path ?? this.#workspaces.pathFor(conversation.projectId);
+    const project = this.#config.projects[conversation.projectId];
+    if (project === undefined) {
+      throw new PluginMediaError(404, "Conversation target no longer exists");
+    }
     let target: string;
     try {
-      target = await this.#workspaces.resolveInside(
-        workspacePath,
-        isAbsolute(requestedPath) ? requestedPath : resolve(workspacePath, requestedPath),
+      const root = await realpath(resolve(project.path));
+      const candidate = await realpath(
+        isAbsolute(requestedPath) ? requestedPath : resolve(root, requestedPath),
       );
-    } catch {
-      throw new PluginMediaError(403, "Path is outside the workspace or uses a symlink escape");
+      if (!isPathInside(root, candidate, { allowRoot: false })) {
+        throw new PluginMediaError(403, "Path is outside the target directory");
+      }
+      target = candidate;
+    } catch (error) {
+      if (error instanceof PluginMediaError) throw error;
+      throw new PluginMediaError(
+        403,
+        "Path is outside the target directory or uses a symlink escape",
+      );
     }
 
     let info: Stats;
@@ -223,6 +213,6 @@ export class PluginMediaService {
       throw new PluginMediaError(404, "File does not exist");
     }
     if (!info.isFile()) throw new PluginMediaError(400, "Path is not a regular file");
-    return { conversation, chat, target, info, workspace };
+    return { conversation, chat, target, info };
   }
 }

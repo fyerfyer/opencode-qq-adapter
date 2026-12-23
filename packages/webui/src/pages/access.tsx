@@ -46,8 +46,8 @@ const ROLE_LABELS: Record<UserRecord["role"], string> = {
 };
 
 const ROLE_HINTS: Record<UserRecord["role"], string> = {
-  owner: "所有管理权限，并可执行 !sudo、!ws clean 等危险操作。",
-  admin: "可以修改 Bot 配置、热加载、管理插件和查看审计；项目写入仍受项目权限限制。",
+  owner: "所有管理权限。",
+  admin: "可以修改 Bot 配置、热加载、管理插件和查看审计。",
   member: "只能对话、切换可用项目和使用 Roleplay；不能修改 Bot 配置。",
 };
 
@@ -160,7 +160,6 @@ export function AccessPage() {
                   <TableHead>QQ</TableHead>
                   <TableHead>身份</TableHead>
                   <TableHead>可访问项目</TableHead>
-                  <TableHead>可修改项目</TableHead>
                   <TableHead>限额</TableHead>
                   <TableHead className="text-right">操作</TableHead>
                 </TableRow>
@@ -179,9 +178,6 @@ export function AccessPage() {
                     </TableCell>
                     <TableCell>
                       <ProjectTags projects={user.projects} all={visibleProjects} />
-                    </TableCell>
-                    <TableCell>
-                      <ProjectTags projects={user.write_projects} all={visibleProjects} writable />
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
                       {formatLimits(user)}
@@ -253,9 +249,7 @@ function UserDialog({
 
   const allProjectIds = projects.map((project) => project.id);
   const initialAccess = expandProjectList(user?.projects ?? [], allProjectIds);
-  const initialWrite = expandProjectList(user?.write_projects ?? [], allProjectIds);
   const [access, setAccess] = useState<Set<string>>(new Set(initialAccess));
-  const [write, setWrite] = useState<Set<string>>(new Set(initialWrite));
   const [note, setNote] = useState(user?.note ?? "");
   const [hourlyMode, setHourlyMode] = useState<HourlyLimitMode>(
     user?.limits?.runs_per_hour === undefined
@@ -275,25 +269,6 @@ function UserDialog({
       else next.delete(id);
       return next;
     });
-    if (!checked) {
-      setWrite((current) => {
-        const next = new Set(current);
-        next.delete(id);
-        return next;
-      });
-    }
-  };
-
-  const toggleWrite = (id: string, checked: boolean) => {
-    setWrite((current) => {
-      const next = new Set(current);
-      if (checked) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-    if (checked) {
-      setAccess((current) => new Set(current).add(id));
-    }
   };
 
   const parsedHourly = Number(runsPerHour);
@@ -313,13 +288,10 @@ function UserDialog({
       }),
     );
     const accessIds = allProjectIds.filter((id) => access.has(id));
-    const writeIds = allProjectIds.filter((id) => write.has(id) && access.has(id));
     onSave(qq, {
       role,
       projects:
         allProjectIds.length > 0 && accessIds.length === allProjectIds.length ? ["*"] : accessIds,
-      write_projects:
-        allProjectIds.length > 0 && writeIds.length === allProjectIds.length ? ["*"] : writeIds,
       ...(note.trim().length > 0 ? { note: note.trim() } : {}),
       ...(Object.keys(limits).length > 0 ? { limits } : {}),
     });
@@ -330,9 +302,7 @@ function UserDialog({
       <DialogContent className="sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{user === undefined ? "添加成员" : `编辑成员 ${user.qq}`}</DialogTitle>
-          <DialogDescription>
-            私聊和群聊使用同一套权限。可修改项目自动包含可访问权限。
-          </DialogDescription>
+          <DialogDescription>私聊和群聊使用同一套权限。</DialogDescription>
         </DialogHeader>
         <div className="max-h-[70vh] space-y-5 overflow-y-auto py-2">
           <div className="grid gap-4 sm:grid-cols-2">
@@ -365,7 +335,7 @@ function UserDialog({
             <div className="flex items-center justify-between">
               <p className="text-sm font-medium">项目权限</p>
               <p className="text-xs text-muted-foreground">
-                未勾选“可修改”的项目只能问答，写入会直接被拒绝。
+                工具与文件权限由 OpenCode agent 配置控制。
               </p>
             </div>
             {projects.length === 0 ? (
@@ -374,15 +344,14 @@ function UserDialog({
               </p>
             ) : (
               <div className="overflow-hidden rounded-lg border">
-                <div className="grid grid-cols-[1fr_80px_80px] gap-2 border-b bg-muted/30 px-3 py-2 text-[11px] font-medium text-muted-foreground">
+                <div className="grid grid-cols-[1fr_80px] gap-2 border-b bg-muted/30 px-3 py-2 text-[11px] font-medium text-muted-foreground">
                   <span>项目</span>
                   <span className="text-center">可访问</span>
-                  <span className="text-center">可修改</span>
                 </div>
                 {projects.map((project) => (
                   <div
                     key={project.id}
-                    className="grid grid-cols-[1fr_80px_80px] items-center gap-2 border-b px-3 py-2 last:border-b-0"
+                    className="grid grid-cols-[1fr_80px] items-center gap-2 border-b px-3 py-2 last:border-b-0"
                   >
                     <div className="min-w-0">
                       <p className="truncate text-sm">{project.id}</p>
@@ -395,13 +364,6 @@ function UserDialog({
                         checked={access.has(project.id)}
                         aria-label={`允许访问 ${project.id}`}
                         onCheckedChange={(checked) => toggleAccess(project.id, checked === true)}
-                      />
-                    </div>
-                    <div className="flex justify-center">
-                      <Checkbox
-                        checked={write.has(project.id)}
-                        aria-label={`允许修改 ${project.id}`}
-                        onCheckedChange={(checked) => toggleWrite(project.id, checked === true)}
                       />
                     </div>
                   </div>
@@ -527,23 +489,13 @@ function RoleBadge({ role }: { role: UserRecord["role"] }) {
   );
 }
 
-function ProjectTags({
-  projects,
-  all,
-  writable = false,
-}: {
-  projects: string[];
-  all: ProjectRecord[];
-  writable?: boolean;
-}) {
+function ProjectTags({ projects, all }: { projects: string[]; all: ProjectRecord[] }) {
   const expanded = expandProjectList(
     projects,
     all.map((project) => project.id),
   );
   if (expanded.length === 0) {
-    return (
-      <span className="text-xs text-muted-foreground">{writable ? "无（只能问答）" : "—"}</span>
-    );
+    return <span className="text-xs text-muted-foreground">—</span>;
   }
   const wildcard = projects.includes("*");
   return (
@@ -551,11 +503,7 @@ function ProjectTags({
       {wildcard && <Badge variant="secondary">全部项目</Badge>}
       {!wildcard &&
         expanded.map((project) => (
-          <Badge
-            key={project}
-            variant={writable ? "default" : "secondary"}
-            className="font-mono text-[11px]"
-          >
+          <Badge key={project} variant="secondary" className="font-mono text-[11px]">
             {project}
           </Badge>
         ))}

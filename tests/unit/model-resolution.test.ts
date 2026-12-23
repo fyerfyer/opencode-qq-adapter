@@ -7,7 +7,6 @@ function conversation(overrides: Partial<ConversationRecord> = {}): Conversation
   return {
     chatKey: "private:20000",
     projectId: "demo",
-    workspaceId: null,
     sessionId: null,
     actorQq: 20000,
     agent: "qq-code",

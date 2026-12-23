@@ -1,16 +1,19 @@
 import type { Logger } from "pino";
 import { ulid } from "ulid";
+import {
+  formatApprovalList,
+  formatApprovalPrompt,
+  formatResolvedApproval,
+} from "../approval/format.js";
 import type { AppConfig } from "../config/schema.js";
 import type { ApprovalRecord } from "../domain/approval.js";
 import { chatFromKey } from "../domain/chat.js";
 import type { IncomingMessage } from "../domain/message.js";
 import type { AgentPermissionRequest, ApprovalDecision } from "../domain/permission.js";
 import { AuditTrail } from "../observability/audit.js";
-import type { PolicyEngine } from "../policy/engine.js";
 import type { AgentEvent, AgentPort } from "../ports/agent.js";
 import type { StorePort } from "../ports/store.js";
 import type { MessageSender } from "../qq/sender.js";
-import { formatApprovalList, formatApprovalPrompt, formatResolvedApproval } from "./format.js";
 
 export type ApprovalFailureReason =
   | "not_found"
@@ -23,30 +26,27 @@ export type ApprovalResolution =
   | { ok: true; approval: ApprovalRecord; decision: ApprovalDecision }
   | { ok: false; reason: ApprovalFailureReason; message: string };
 
-export interface ApprovalBrokerOptions {
+export interface PermissionBridgeOptions {
   config: AppConfig;
   store: StorePort;
   agent: AgentPort;
   sender: MessageSender;
-  policy: PolicyEngine;
   audit?: AuditTrail;
   logger: Logger;
   now?: () => number;
 }
 
 /**
- * Bridges OpenCode `permission.asked` events to QQ approvals.
+ * Thin bridge from OpenCode `permission.asked` events to QQ approvals.
  *
- * The broker owns only approval UX and state. The actual security decision is
- * still enforced by OpenCode's permission ruleset; an approval merely answers
- * an `ask` rule. A deny rule never reaches this broker.
+ * It only forwards requests and replies; allow/ask/deny decisions are owned by
+ * OpenCode agent/project configuration.
  */
-export class ApprovalBroker {
+export class PermissionBridge {
   readonly #config: AppConfig;
   readonly #store: StorePort;
   readonly #agent: AgentPort;
   readonly #sender: MessageSender;
-  readonly #policy: PolicyEngine;
   readonly #audit: AuditTrail;
   readonly #logger: Logger;
   readonly #now: () => number;
@@ -55,21 +55,20 @@ export class ApprovalBroker {
   readonly #sessionParents = new Map<string, string>();
   #unsubscribe: (() => void) | null = null;
 
-  constructor(options: ApprovalBrokerOptions) {
+  constructor(options: PermissionBridgeOptions) {
     this.#config = options.config;
     this.#store = options.store;
     this.#agent = options.agent;
     this.#sender = options.sender;
-    this.#policy = options.policy;
     this.#audit = options.audit ?? new AuditTrail(options.store, options.logger);
     this.#logger = options.logger;
     this.#now = options.now ?? Date.now;
   }
 
-  start(): void {
+  async start(): Promise<void> {
     if (this.#unsubscribe !== null) return;
     this.#unsubscribe = this.#agent.subscribe((event) => this.#onAgentEvent(event));
-    void this.#reconcileStaleApprovals();
+    await this.#reconcileStaleApprovals();
   }
 
   async stop(): Promise<void> {
@@ -268,7 +267,6 @@ export class ApprovalBroker {
       actorQq,
       chatKey: conversation.chatKey,
       projectId: conversation.projectId,
-      workspaceId: null,
       action: "approval.requested",
       detail: {
         approvalId: approval.id,
@@ -354,7 +352,6 @@ export class ApprovalBroker {
         actorQq: message.userId,
         chatKey: approval.chatKey,
         projectId: approval.projectId,
-        workspaceId: null,
         action: "approval.forbidden",
         detail: { approvalId: approval.id, permissionId: approval.permissionId },
       });
@@ -402,7 +399,6 @@ export class ApprovalBroker {
       actorQq: message.userId,
       chatKey: approval.chatKey,
       projectId: approval.projectId,
-      workspaceId: null,
       action: "approval.resolved",
       detail: {
         approvalId: approval.id,
@@ -449,7 +445,6 @@ export class ApprovalBroker {
       actorQq: approval.actorQq,
       chatKey: approval.chatKey,
       projectId: approval.projectId,
-      workspaceId: null,
       action: "approval.expired",
       detail: { approvalId: approval.id, permissionId: approval.permissionId },
     });
@@ -484,7 +479,6 @@ export class ApprovalBroker {
       actorQq: approval.actorQq,
       chatKey: approval.chatKey,
       projectId: approval.projectId,
-      workspaceId: null,
       action: "approval.cancelled",
       detail: { approvalId: approval.id, permissionId: approval.permissionId, reason, status },
     });
@@ -522,7 +516,6 @@ export class ApprovalBroker {
       actorQq: null,
       chatKey: null,
       projectId: null,
-      workspaceId: null,
       action: "approval.ignored",
       detail: {
         sessionId: request.sessionId,
@@ -576,12 +569,8 @@ export class ApprovalBroker {
   }
 
   #canApprove(approval: ApprovalRecord, message: IncomingMessage): boolean {
-    const actor = this.#policy.actor(message.userId);
-    if (actor === null) return false;
-    const allowed = this.#policy.canUseProject(actor, approval.projectId, {
-      includeHidden: true,
-    });
-    if (!allowed.allowed) return false;
+    const actor = this.#config.users[String(message.userId)];
+    if (actor === undefined) return false;
     if (actor.role === "owner" || actor.role === "admin") return true;
     return approval.actorQq === message.userId;
   }
@@ -606,12 +595,57 @@ export class ApprovalBroker {
   async #reconcileStaleApprovals(): Promise<void> {
     const pending = this.#store.approvals.listPending();
     if (pending.length === 0) return;
+    const bySession = new Map<string, ApprovalRecord[]>();
     for (const approval of pending) {
-      await this.#rejectWithAgent(approval, "bridge_restart", "cancelled");
+      const list = bySession.get(approval.sessionId) ?? [];
+      list.push(approval);
+      bySession.set(approval.sessionId, list);
+    }
+    let rejected = 0;
+    for (const [sessionId, approvals] of bySession) {
+      let live: Set<string> | null = null;
+      try {
+        const requests = await this.#agent.listPermissions(sessionId);
+        live = new Set(requests.map((request) => request.id));
+      } catch (error) {
+        this.#logger.warn(
+          { err: error, sessionId },
+          "Could not list pending OpenCode permissions during restart reconciliation",
+        );
+      }
+      for (const approval of approvals) {
+        if (live !== null && !live.has(approval.permissionId)) {
+          this.#clearTimer(approval.id);
+          const now = this.#now();
+          this.#store.approvals.update(approval.id, {
+            status: "cancelled",
+            decision: "reject",
+            repliedAt: now,
+          });
+          if (approval.runId !== null) this.#resumeRun(approval.runId);
+          this.#audit.record({
+            ts: now,
+            actorQq: approval.actorQq,
+            chatKey: approval.chatKey,
+            projectId: approval.projectId,
+            action: "approval.cancelled",
+            detail: {
+              approvalId: approval.id,
+              permissionId: approval.permissionId,
+              reason: "bridge_restart_not_found",
+              status: "cancelled",
+            },
+          });
+          rejected += 1;
+          continue;
+        }
+        await this.#rejectWithAgent(approval, "bridge_restart", "cancelled");
+        rejected += 1;
+      }
     }
     this.#logger.warn(
-      { count: pending.length },
-      "Rejected approvals left pending by a previous process",
+      { count: rejected },
+      "Reconciled approvals left pending by a previous process",
     );
   }
 
