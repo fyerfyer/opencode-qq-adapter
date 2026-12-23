@@ -11,7 +11,7 @@
     "id": "ui-demo",
     "name": "UI Demo",
     "version": "0.1.0",
-    "apiVersion": 2,
+    "apiVersion": 3,
     "description": "Example iframe page using @opencode-qq/plugin-ui",
     "capabilities": [
       "commands",

@@ -1,29 +1,36 @@
 {
-  "name": "opencode-qq-plugin",
+  "name": "@opencode-qq/opencode-plugin",
   "version": "0.1.0",
-  "description": "Send workspace images back to QQ from OpenCode",
+  "description": "OpenCode plugin that lets the agent send images and files back to QQ through opencode-qq-adapter",
   "type": "module",
   "license": "MIT",
-  "exports": {
-    ".": "./opencode-qq-plugin.ts"
+  "private": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fyerfyer/opencode-qq-adapter.git",
+    "directory": "plugin"
   },
   "files": [
     "opencode-qq-plugin.ts",
     "v1-opencode-qq-plugin.ts",
     "README.md"
   ],
-  "keywords": [
-    "opencode",
-    "plugin",
-    "qq",
-    "napcat"
-  ],
+  "exports": {
+    ".": "./opencode-qq-plugin.ts",
+    "./v1": "./v1-opencode-qq-plugin.ts"
+  },
+  "peerDependencies": {
+    "@opencode-ai/plugin": "*"
+  },
   "devDependencies": {
     "@opencode-ai/plugin": "^1.19.3",
     "@types/node": "^22.18.12",
     "typescript": "^5.9.3"
   },
-  "peerDependencies": {
-    "@opencode-ai/plugin": "*"
+  "engines": {
+    "node": ">=22.11"
   }
 }

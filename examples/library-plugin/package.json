@@ -11,7 +11,7 @@
     "id": "library-demo",
     "name": "Library Demo",
     "version": "0.1.0",
-    "apiVersion": 2,
+    "apiVersion": 3,
     "description": "Shows a manifest-based runtime plugin importing a shared library",
     "capabilities": [
       "commands",

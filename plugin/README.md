@@ -1,6 +1,8 @@
-# opencode-qq-plugin
+# @opencode-qq/opencode-plugin
 
-OpenCode plugin that adds the `qq_send_image` and `qq_send_file` tools. The agent calls one with a path inside its workspace; the plugin forwards the request to the bridge, which validates the path and sends the image/file to the QQ chat that owns the session.
+OpenCode plugin that adds the `qq_send_image` and `qq_send_file` tools. The agent calls one with a path inside its target directory; the plugin forwards the request to the bridge, which validates the path and sends the image/file to the QQ chat that owns the session.
+
+The npm package is an optional standalone distribution. `opencode-qq setup` installs the plugin file automatically, so most users do not need to install this package separately.
 
 `qq_send_file` is intended for Markdown reports, generated documents, archives, and similar files. It refuses `.env` files, secrets, `.git` internals, and symlink escapes. File sending is enabled by `features.files: true` and limited by `security.max_outbound_file_bytes` (default 50 MB).
 
@@ -47,7 +49,7 @@ Two variants are included:
    }
    ```
 
-   The token is a low-privilege token: it can only call the media callback endpoints, and the bridge still verifies the session, workspace and file.
+   The token is a low-privilege token: it can only call the media callback endpoints, and the bridge still verifies the session, target directory and file.
 
 3. Restart OpenCode and confirm the plugin is loaded:
 

@@ -11,7 +11,7 @@
     "id": "hello",
     "name": "Hello",
     "version": "0.1.0",
-    "apiVersion": 2,
+    "apiVersion": 3,
     "description": "Minimal command/hook example for the opencode-qq plugin SDK",
     "capabilities": [
       "commands",

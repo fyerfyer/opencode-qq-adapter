@@ -11,7 +11,7 @@
     "id": "notes",
     "name": "Notes",
     "version": "0.1.0",
-    "apiVersion": 2,
+    "apiVersion": 3,
     "description": "Per-chat notes stored as JSON inside the plugin data directory",
     "capabilities": [
       "commands",

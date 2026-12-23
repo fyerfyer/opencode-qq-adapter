@@ -11,7 +11,7 @@ Character Card V2/V3 roleplay plugin for `opencode-qq-adapter`. Worldbook select
 - Supports worldbook lite: keyword/secondary-key/constant activation, one optional recursion pass, ASCII whole-word matching, and `!worldbook check <text>`.
 - Extracts CCv3 `emotion` assets (or manual `stickers/<emotion>/` files) and appends at most one sticker per reply.
 - Uses Jev (System One decision model) to choose an emotion from the visible reply, with confidence/sticker-ok thresholds.
-- Consolidates memory in the background through the core Agent (`opencode.default_agent`, fallback `qq-code`) in a tool-free ephemeral session using section-level JSON operations.
+- Consolidates memory in the background through OpenCode stateless text generation using section-level JSON operations.
 - Splits replies into 1-4 QQ bubbles with typing delays.
 - Supports private chats and zero-config group chats (one independent conversation per member).
 - Ships an iframe admin WebUI (`/admin/plugins/roleplay`) for cards, worldbook editing, stickers, Markdown memory, bindings and plugin options.
@@ -189,7 +189,6 @@ projects:
   roleplay:
     path: ~/.local/share/opencode-qq/plugins/roleplay/personas
     description: Roleplay personas
-    workspace: none
     # The org-wide core Agent. Model comes from its frontmatter (`model:`),
     # edited on the core Agents page; keep model: null here.
     agent: qq-code
@@ -234,8 +233,8 @@ plugins:
       jev_timeout_ms: 2500
 
       memory_enabled: true
-      # Consolidation uses the core Agent (opencode.default_agent, fallback
-      # qq-code) in a tool-free ephemeral session. The plugin cannot set a model.
+      # Consolidation uses OpenCode stateless generate, not a session.
+      # The plugin cannot set an Agent or model.
       memory_utility_timeout_ms: 90000
       memory_consolidate_every_turns: 8
       memory_idle_debounce_ms: 120000
@@ -315,7 +314,6 @@ users:
   "10001":
     role: owner
     projects: ["*"]
-    write_projects: ["*"]
 ```
 
 ## How it works
@@ -331,7 +329,7 @@ QQ private/group message
   -> afterRun: store raw text, schedule consolidation
                  |
                  v
-          core Agent utility session (tool-free, ephemeral)
+          core stateless generate (no session)
             current memory.md/scene.md + recent transcript
             -> section operations JSON
                  |
@@ -341,7 +339,7 @@ QQ private/group message
 
 Stable character data lives in `personas/<id>/AGENTS.md`, so it stays at the front of the prompt. Roleplay mode rules are injected by the plugin in `beforePrompt`; `AGENTS.md` contains the card and user notes, not a duplicated safety footer. Volatile memory is a bounded user-message prefix near the end of the prompt prefix.
 
-The utility call uses the bridge's `context.agent.complete()` plugin API: an ephemeral OpenCode session in the plugin data directory using `opencode.default_agent` (fallback `qq-code`), every tool denied, a timeout, and the session deleted afterwards. Plugins cannot supply an Agent or model. It never touches the user's roleplay session.
+The utility call uses the bridge's `context.agent.complete()` plugin API, which calls OpenCode stateless text generation (`generate`), not a session. It has a timeout, creates no OpenCode session, and never touches the user's roleplay session. Plugins cannot supply an Agent or model.
 
 The generic SQLite/Markdown/retrieval primitives are in `@opencode-qq/memory`. This plugin supplies the persona/scope mapping, RP section schema, consolidation prompt, commands, and sticker semantics. It is a project-level component, not a core runtime dependency; if a second consumer appears, the package can be promoted to a core `context.memory` API without putting RP vocabulary into `src/`.
 

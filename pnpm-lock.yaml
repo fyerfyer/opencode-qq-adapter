@@ -168,10 +168,10 @@ importers:
         specifier: ^0.6.0
         version: 0.6.0(@types/node@22.20.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@opencode-qq/memory':
-        specifier: workspace:*
+        specifier: workspace:^
         version: link:../memory
       '@opencode-qq/plugin-sdk':
-        specifier: workspace:*
+        specifier: workspace:^
         version: link:../plugin-sdk
       better-sqlite3:
         specifier: ^12.4.1
