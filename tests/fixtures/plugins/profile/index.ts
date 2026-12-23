@@ -21,11 +21,11 @@ export default definePlugin<ProfileOptions>({
     context.commands.register(
       defineCommand({
         name: "fx-session",
-        handler(command) {
+        async handler(command) {
           const chatKey = command.message.chat.chatKey;
-          const switched = context.sessions.setProject(chatKey, "demo", command.actor);
+          const switched = await context.sessions.setProject(chatKey, "demo", command.actor);
           if (!switched.ok) return switched.reason ?? "setProject failed";
-          const reset = context.sessions.reset(chatKey, command.actor);
+          const reset = await context.sessions.reset(chatKey, command.actor);
           return reset.ok ? "session-ok" : (reset.reason ?? "reset failed");
         },
       }),

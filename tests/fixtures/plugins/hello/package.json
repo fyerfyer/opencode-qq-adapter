@@ -6,9 +6,14 @@
     "id": "hello-fixture",
     "name": "Hello fixture",
     "version": "0.1.0",
-    "apiVersion": 2,
+    "apiVersion": 3,
     "description": "Plugin host fixture",
-    "capabilities": ["commands", "hooks", "messages", "events", "sessions"],
+    "capabilities": [
+      "commands",
+      "hooks",
+      "messages",
+      "sessions"
+    ],
     "engines": {
       "opencodeQq": ">=0.2.0 <0.3.0"
     },

@@ -94,7 +94,6 @@ function activeRun(projectId = "demo"): ActiveRun {
       id: "run_reply_plan",
       chatKey: "private:20000",
       projectId,
-      workspaceId: null,
       sessionId: "ses_reply_plan",
       actorQq: 20000,
       status: "running",
@@ -106,7 +105,6 @@ function activeRun(projectId = "demo"): ActiveRun {
     },
     message: makeIncomingMessage({ text: "prompt" }),
     rawText: "prompt",
-    permissions: [],
     profile: null,
     abort: new AbortController(),
     stopRequested: false,
@@ -114,8 +112,6 @@ function activeRun(projectId = "demo"): ActiveRun {
     agentError: null,
     partialText: "",
     usage: null,
-    workspaceId: null,
-    workspacePath: null,
     replyText: null,
   };
 }
@@ -210,7 +206,7 @@ describe("PluginHost", () => {
     const { host } = await makeHost({ "v1-plugin": { path: pluginDir } });
     expect(host.status().plugins[0]).toMatchObject({ id: "v1-plugin", status: "failed" });
     expect(host.status().plugins[0]?.error).toContain("plugin API version 1 is not supported");
-    expect(host.status().plugins[0]?.error).toContain("apiVersion 2");
+    expect(host.status().plugins[0]?.error).toContain("apiVersion 3");
   });
 
   it("fails loading when a plugin touches a capability it did not declare", async () => {
@@ -290,14 +286,13 @@ describe("PluginHost", () => {
     expect(result.text).toBe("<qq_quote>history</qq_quote>\n\nhello\n\n[fixture-context:demo]");
   });
 
-  it("runs afterRun hooks and emits run.finished events", async () => {
+  it("runs afterRun hooks", async () => {
     const { host, root } = await makeHost({ "hello-fixture": { path: fixture("hello") } });
     const now = Date.now();
     const record: RunRecord = {
       id: "run_fixture",
       chatKey: "private:20000",
       projectId: "demo",
-      workspaceId: null,
       sessionId: "ses_fixture",
       actorQq: 20000,
       status: "completed",
@@ -322,15 +317,12 @@ describe("PluginHost", () => {
           available: true,
         },
       }),
-      permissions: [],
       abort: new AbortController(),
       stopRequested: false,
       interrupted: false,
       agentError: null,
       partialText: "",
       usage: null,
-      workspaceId: null,
-      workspacePath: null,
     };
     await host.afterRun(active, "completed", null, null);
 
@@ -342,10 +334,6 @@ describe("PluginHost", () => {
     };
     expect(lastRun).toMatchObject({ runId: "run_fixture", status: "completed" });
     expect(lastRun.quote?.text).toBe("quoted history");
-    const event = JSON.parse(await readFile(join(dir, "event.json"), "utf8")) as {
-      type: string;
-    };
-    expect(event.type).toBe("run.finished");
   });
 
   it("resolves ordered text and image reply segments", async () => {
@@ -428,7 +416,7 @@ describe("PluginHost", () => {
     id: "reload-plugin",
     name: "Reload fixture",
     version: "0.1.0",
-    apiVersion: 2,
+    apiVersion: 3,
     capabilities: ["commands"],
   },
   setup(context) {

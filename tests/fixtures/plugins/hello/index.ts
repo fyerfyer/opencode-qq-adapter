@@ -142,13 +142,5 @@ export default definePlugin<FixtureOptions>({
         await context.storage.writeJson("reload.json", { applied: reload.applied });
       },
     });
-
-    context.events.on("run.finished", async (event) => {
-      await context.storage.writeJson("event.json", {
-        type: "run.finished",
-        runId: event.runId,
-        status: event.status,
-      });
-    });
   },
 });

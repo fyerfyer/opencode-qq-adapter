@@ -6,8 +6,10 @@
     "id": "conflict-fixture",
     "name": "Conflict fixture",
     "version": "0.1.0",
-    "apiVersion": 2,
-    "capabilities": ["commands"],
+    "apiVersion": 3,
+    "capabilities": [
+      "commands"
+    ],
     "entry": "./index.ts"
   }
 }

@@ -53,7 +53,7 @@ const baseManifest = {
   id: "demo",
   name: "Demo",
   version: "0.1.0",
-  apiVersion: 2,
+  apiVersion: 3,
   capabilities: ["commands"],
   entry: "./index.js",
 };

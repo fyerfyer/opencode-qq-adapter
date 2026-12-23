@@ -8,7 +8,6 @@ import type { AuditTrail } from "../../observability/audit.js";
 import type {
   PluginConfigReloadContext,
   PluginConversationProfile,
-  PluginEventMap,
   PluginProfileContext,
   PluginPromptContext,
   PluginReplyContext,
@@ -31,7 +30,6 @@ import type { PluginConversationSource, PluginProfileResult, PluginPromptResult 
 
 const HOOK_TIMEOUT_MS = 2_000;
 const REPLY_HOOK_TIMEOUT_MS = 4_000;
-const EVENT_TIMEOUT_MS = 2_000;
 const MAX_PLUGIN_CONTEXT_CHARS = 12_000;
 const TRUNCATION_MARKER = "…（插件上下文已截断）";
 
@@ -184,7 +182,6 @@ export class PluginHooksDispatcher {
         actorQq: message.userId,
         chatKey: message.chat.chatKey,
         projectId,
-        workspaceId: null,
         action: "plugin.context_truncated",
         detail: {
           plugins: [...new Set(plugins)],
@@ -267,13 +264,11 @@ export class PluginHooksDispatcher {
       userId: active.message.userId,
       senderName: active.message.senderName,
       projectId: active.record.projectId,
-      workspaceId: active.workspaceId,
       sessionId: active.record.sessionId,
       status: status as PluginRunStatus,
       usage: usage === null ? null : { cost: usage.cost, tokens: { ...usage.tokens } },
       error,
       durationMs: Math.max(0, this.#now() - active.record.startedAt),
-      promptText: active.message.text,
       userText: active.rawText ?? active.message.text,
       quote: active.message.quote === undefined ? null : toPluginQuote(active.message.quote),
       replyText: active.replyText ?? null,
@@ -295,7 +290,6 @@ export class PluginHooksDispatcher {
         );
       }
     }
-    await this.emit("run.finished", context);
   }
 
   async configReloaded(context: PluginConfigReloadContext): Promise<void> {
@@ -313,28 +307,6 @@ export class PluginHooksDispatcher {
           { err: error, pluginId: instance.id },
           "Plugin onConfigReload hook failed; continuing",
         );
-      }
-    }
-    await this.emit("config.reloaded", context);
-  }
-
-  async emit<K extends keyof PluginEventMap>(type: K, event: PluginEventMap[K]): Promise<void> {
-    for (const instance of this.#registry.sorted()) {
-      if (instance.status !== "loaded") continue;
-      for (const subscription of instance.events) {
-        if (subscription.type !== type) continue;
-        try {
-          await withTimeout(
-            Promise.resolve(subscription.handler(event)),
-            EVENT_TIMEOUT_MS,
-            `${type} event of ${instance.id}`,
-          );
-        } catch (error) {
-          this.#logger.warn(
-            { err: error, pluginId: instance.id, event: type },
-            "Plugin event handler failed; continuing",
-          );
-        }
       }
     }
   }

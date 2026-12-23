@@ -11,7 +11,6 @@ import type {
   PluginCommandDefinition,
   PluginContext,
   PluginConversation,
-  PluginEventMap,
   PluginHooksDefinition,
   PluginLogger,
   PluginMessages,
@@ -28,7 +27,6 @@ import {
 } from "./admin-ui.js";
 import { requireCapability, validateCommand } from "./convert.js";
 import type {
-  EventSubscription,
   PluginInstance,
   RegisteredAdminRoute,
   RegisteredCommand,
@@ -47,8 +45,12 @@ export interface PluginContextServices {
     chatKey: string,
     projectId: string,
     actorQq: number,
-  ) => PluginSessionMutationResult;
-  resetSession: (pluginId: string, chatKey: string, actorQq: number) => PluginSessionMutationResult;
+  ) => Promise<PluginSessionMutationResult>;
+  resetSession: (
+    pluginId: string,
+    chatKey: string,
+    actorQq: number,
+  ) => Promise<PluginSessionMutationResult>;
   completeUtility: (
     instance: PluginInstance,
     input: PluginAgentCompletion,
@@ -134,38 +136,19 @@ export function createPluginContext(
     },
   };
 
-  const events = {
-    on: <K extends keyof PluginEventMap>(
-      type: K,
-      handler: (event: PluginEventMap[K]) => void | Promise<void>,
-    ): (() => void) => {
-      requireCapability(instance, "events");
-      if (typeof handler !== "function") throw new Error("event handler must be a function");
-      const subscription: EventSubscription = {
-        type,
-        handler: handler as (event: unknown) => void | Promise<void>,
-      };
-      instance.events.push(subscription);
-      return () => {
-        const index = instance.events.indexOf(subscription);
-        if (index >= 0) instance.events.splice(index, 1);
-      };
-    },
-  };
-
   const sessions: PluginSessions = {
     get: (chatKey: string) => services.conversationSnapshot(chatKey),
-    setProject: (
+    setProject: async (
       chatKey: string,
       projectId: string,
       actor: { qq: number; role: PluginRole },
-    ): PluginSessionMutationResult => {
+    ): Promise<PluginSessionMutationResult> => {
       return services.setProject(instance.id, chatKey, projectId, actor.qq);
     },
-    reset: (
+    reset: async (
       chatKey: string,
       actor: { qq: number; role: PluginRole },
-    ): PluginSessionMutationResult => {
+    ): Promise<PluginSessionMutationResult> => {
       return services.resetSession(instance.id, chatKey, actor.qq);
     },
   };
@@ -234,7 +217,6 @@ export function createPluginContext(
       requireCapability(instance, "sessions");
       return sessions;
     },
-    events,
     agent: {
       complete: (input: PluginAgentCompletion) => services.completeUtility(instance, input),
     },

@@ -49,7 +49,6 @@ describe("Application + roleplay plugin", () => {
     config.projects.roleplay = {
       path: personas,
       description: "Roleplay personas",
-      workspace: "none",
       agent: "qq-code",
       model: "fake/model-b",
       hidden: true,

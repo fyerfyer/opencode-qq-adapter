@@ -38,9 +38,6 @@ describe("Plugin SDK testing harness", () => {
             return context.storage.writeText("after.txt", "done");
           },
         });
-        context.events.on("run.finished", async () => {
-          await context.storage.writeText("event.txt", "done");
-        });
       },
     });
 
@@ -74,36 +71,16 @@ describe("Plugin SDK testing harness", () => {
         userId: 1,
         senderName: "Tester",
         projectId: "demo",
-        workspaceId: null,
         sessionId: null,
         status: "completed",
         usage: null,
         error: null,
         durationMs: 10,
-        promptText: "hello",
-        userText: "hello",
-        quote: null,
-        replyText: "done",
-      });
-      await harness.emit("run.finished", {
-        runId: "run_1",
-        chat: { type: "private", userId: 1, chatKey: "private:1" },
-        userId: 1,
-        senderName: "Tester",
-        projectId: "demo",
-        workspaceId: null,
-        sessionId: null,
-        status: "completed",
-        usage: null,
-        error: null,
-        durationMs: 10,
-        promptText: "hello",
         userText: "hello",
         quote: null,
         replyText: "done",
       });
       expect(await harness.context.storage.readText("after.txt")).toBe("done");
-      expect(await harness.context.storage.readText("event.txt")).toBe("done");
     } finally {
       await harness.dispose();
     }

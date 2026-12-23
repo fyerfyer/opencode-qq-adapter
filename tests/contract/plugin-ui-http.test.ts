@@ -44,7 +44,7 @@ async function startApp(): Promise<Harness> {
       },
       default_project: "demo",
       users: {
-        "20000": { role: "owner", projects: ["*"], write_projects: ["*"] },
+        "20000": { role: "owner", projects: ["*"] },
       },
       projects: {
         demo: { path: projectPath },

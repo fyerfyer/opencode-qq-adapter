@@ -20,13 +20,11 @@ export async function normalizePluginProfile(
   const project = config.projects[projectId];
   if (project === undefined) return null;
 
-  const ignoredFields = (["agent", "model", "workspace"] as const).filter(
-    (field) => raw[field] !== undefined,
-  );
+  const ignoredFields = (["agent", "model"] as const).filter((field) => raw[field] !== undefined);
   if (ignoredFields.length > 0) {
     logger.warn(
       { pluginId, projectId, fields: ignoredFields },
-      "Plugin profile fields are ignored; core owns agent, model and workspace",
+      "Plugin profile fields are ignored; core owns agent, model and permissions",
     );
   }
 
@@ -34,13 +32,6 @@ export async function normalizePluginProfile(
     typeof raw.directory === "string" && raw.directory.trim().length > 0
       ? raw.directory.trim()
       : undefined;
-  if (directory !== undefined && project.workspace !== "none") {
-    logger.warn(
-      { pluginId, projectId },
-      "Plugin profile requested a lock-free directory for a normal workspace project; ignoring",
-    );
-    return null;
-  }
 
   let resolvedDirectory: string | undefined;
   if (directory !== undefined) {

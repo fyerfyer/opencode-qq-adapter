@@ -55,7 +55,6 @@ export class PluginLoader {
       dataDir: join(this.#pluginsDir, id),
       commands: new Map(),
       hooks: [],
-      events: [],
       adminRoutes: [],
       adminPages: [],
       disposers: [],
@@ -77,7 +76,6 @@ export class PluginLoader {
       dataDir: join(this.#pluginsDir, id),
       commands: new Map(),
       hooks: [],
-      events: [],
       adminRoutes: [],
       adminPages: [],
       disposers: [],
@@ -123,7 +121,6 @@ export class PluginLoader {
         actorQq: null,
         chatKey: null,
         projectId: null,
-        workspaceId: null,
         action: "plugin.loaded",
         detail: { pluginId: id, version: loaded.manifest.version },
       });
@@ -141,7 +138,6 @@ export class PluginLoader {
         actorQq: null,
         chatKey: null,
         projectId: null,
-        workspaceId: null,
         action: "plugin.failed",
         detail: { pluginId: id, error: instance.error },
       });
@@ -177,7 +173,6 @@ export class PluginLoader {
     instance.disposers.length = 0;
     instance.commands.clear();
     instance.hooks.length = 0;
-    instance.events.length = 0;
     instance.adminRoutes.length = 0;
     instance.adminPages.length = 0;
     if (instance.status === "loaded") instance.status = "stopped";

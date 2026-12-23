@@ -30,7 +30,6 @@ async function startApp() {
   config.projects.demo = {
     ...config.projects.demo,
     path: root,
-    workspace: "none",
     hidden: true,
     managed_by: "another-plugin",
   };
@@ -105,7 +104,7 @@ describe("plugin session policy", () => {
 
   it("refuses to reset a session in another plugin's hidden project", async () => {
     const { app, config, onebot } = await startApp();
-    expect(app.conversations.setProject("private:20000", "demo", 20000).ok).toBe(true);
+    expect((await app.conversations.setProject("private:20000", "demo", 20000)).ok).toBe(true);
 
     expect(await app.plugins.dispatchCommand(command("fx-reset"))).toBe(true);
     await waitFor(

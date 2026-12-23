@@ -9,7 +9,6 @@ import { buildLogger } from "../../src/observability/logger.js";
 import { PluginHost } from "../../src/plugins/host.js";
 import { MessageSender } from "../../src/qq/sender.js";
 import { SqliteStore } from "../../src/store/sqlite.js";
-import { WorkspaceManager } from "../../src/workspace/manager.js";
 import {
   FakeAgent,
   FakeOneBot,
@@ -43,7 +42,6 @@ describe("roleplay package", () => {
     config.projects.demo = {
       ...demo,
       path: personasDir,
-      workspace: "none",
     };
     config.plugins = {
       roleplay: {
@@ -62,7 +60,6 @@ describe("roleplay package", () => {
     const onebot = new FakeOneBot();
     const logger = buildLogger(config, { env: { NODE_ENV: "test", LOG_LEVEL: "silent" } });
     const sender = new MessageSender(onebot, config.qq, logger);
-    const workspaces = new WorkspaceManager({ config, store, logger });
     const plugins = new PluginHost({
       config,
       logger,
@@ -70,17 +67,14 @@ describe("roleplay package", () => {
       sender,
       conversations: { getConversation: (chatKey) => store.conversations.get(chatKey) },
       sessionActions: {
-        setProject: () => ({ ok: true }),
-        reset: () => ({ ok: true }),
+        setProject: async () => ({ ok: true }),
+        reset: async () => ({ ok: true }),
       },
       reservedCommands: ["ping", "help"],
       coreVersion: "0.2.0",
     });
     await plugins.start();
-    const manager = new ConversationManager(config, store, agent, sender, logger, {
-      workspaces,
-      plugins,
-    });
+    const manager = new ConversationManager(config, store, agent, sender, logger, { plugins });
     disposers.push(async () => {
       await manager.shutdown();
       await plugins.stop();

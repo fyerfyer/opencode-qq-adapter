@@ -48,7 +48,7 @@ async function startApp(): Promise<Harness> {
       },
       default_project: "demo",
       users: {
-        "20000": { role: "owner", projects: ["*"], write_projects: ["*"] },
+        "20000": { role: "owner", projects: ["*"] },
       },
       projects: {
         demo: {
@@ -164,7 +164,7 @@ function pluginZipFile(id: string, version: string): Promise<File> {
           id,
           name: "HTTP fixture",
           version,
-          apiVersion: 2,
+          apiVersion: 3,
           capabilities: ["commands"],
           entry: "./index.js",
         },

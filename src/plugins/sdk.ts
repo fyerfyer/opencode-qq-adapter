@@ -9,14 +9,13 @@
  * changes require a new `PLUGIN_API_VERSION`.
  */
 
-export const PLUGIN_API_VERSION = 2 as const;
+export const PLUGIN_API_VERSION = 3 as const;
 
 export const PLUGIN_CAPABILITIES = [
   "commands",
   "hooks",
   "messages",
   "sessions",
-  "events",
   "agent",
   "admin",
 ] as const;
@@ -111,7 +110,6 @@ export interface PluginActor {
 
 export interface PluginConversation {
   projectId: string;
-  workspaceId: string | null;
   sessionId: string | null;
   agent: string | null;
   model: string | null;
@@ -120,9 +118,8 @@ export interface PluginConversation {
 /**
  * Optional per-run overrides selected by a plugin.
  *
- * Core owns Agent/model/workspace/permissions. A plugin may only select a
- * context directory, which the core validates against the configured project
- * root before use.
+ * Core owns Agent/model/permissions. A plugin may only select a context
+ * directory, which the core validates against the configured target root.
  */
 export interface PluginConversationProfile {
   directory?: string;
@@ -168,12 +165,11 @@ export interface PluginLogger {
 }
 
 /**
- * Input for a one-shot OpenCode utility run.
+ * Input for a stateless one-shot generation.
  *
- * The core creates an ephemeral session in the plugin data directory using the
- * configured core Agent, denies every tool, waits for completion and deletes
- * the session. The prompt is the only input: utility runs cannot read
- * plugin/core files, choose an Agent/model, or send QQ messages.
+ * The core uses OpenCode's stateless text generation API: no session is
+ * created and no tools/history are available. The prompt is the only input;
+ * utility runs cannot choose an Agent/model or send QQ messages.
  */
 export interface PluginAgentCompletion {
   prompt: string;
@@ -188,15 +184,10 @@ export interface PluginAgentCompletion {
 
 export interface PluginAgentResult {
   text: string;
-  sessionId: string;
   usage: PluginRunUsage | null;
-  /** Agent reported on the latest assistant message, after core routing. */
-  agent: string | null;
-  /** Model reported on the latest assistant message, after Agent frontmatter wins. */
-  model: string | null;
 }
 
-/** Ephemeral, tool-free OpenCode session for plugin background work. */
+/** Stateless single-shot generation for plugin background work. */
 export interface PluginAgent {
   complete(input: PluginAgentCompletion): Promise<PluginAgentResult>;
 }
@@ -266,14 +257,11 @@ export interface PluginRunContext {
   userId: number;
   senderName: string;
   projectId: string;
-  workspaceId: string | null;
   sessionId: string | null;
   status: PluginRunStatus;
   usage: PluginRunUsage | null;
   error: string | null;
   durationMs: number;
-  /** Prompt text after plugin injection (legacy). */
-  promptText: string;
   /** Raw user text before plugin injection. */
   userText: string;
   /** Quoted message resolved for this run, if the user replied to one. */
@@ -353,18 +341,6 @@ export interface PluginHooks {
   register(hooks: PluginHooksDefinition): () => void;
 }
 
-export interface PluginEventMap {
-  "run.finished": PluginRunContext;
-  "config.reloaded": PluginConfigReloadContext;
-}
-
-export interface PluginEvents {
-  on<K extends keyof PluginEventMap>(
-    type: K,
-    handler: (event: PluginEventMap[K]) => void | Promise<void>,
-  ): () => void;
-}
-
 /** Result of a plugin-initiated conversation mutation. */
 export interface PluginSessionMutationResult {
   ok: boolean;
@@ -375,9 +351,13 @@ export interface PluginSessionMutationResult {
 export interface PluginSessions {
   get(chatKey: string): PluginConversation | null;
   /** Switch the chat to a project, resetting the session when the project changes. */
-  setProject(chatKey: string, projectId: string, actor: PluginActor): PluginSessionMutationResult;
-  /** Clear the OpenCode session while keeping the project/persona binding. */
-  reset(chatKey: string, actor: PluginActor): PluginSessionMutationResult;
+  setProject(
+    chatKey: string,
+    projectId: string,
+    actor: PluginActor,
+  ): Promise<PluginSessionMutationResult>;
+  /** Delete the bridge-owned OpenCode session while keeping the project/persona binding. */
+  reset(chatKey: string, actor: PluginActor): Promise<PluginSessionMutationResult>;
 }
 
 /** Small filesystem helper rooted at the plugin data directory. */
@@ -467,7 +447,6 @@ export interface PluginContext<TOptions = Record<string, unknown>> {
   hooks: PluginHooks;
   messages: PluginMessages;
   sessions: PluginSessions;
-  events: PluginEvents;
   agent: PluginAgent;
   admin: PluginAdmin;
 }

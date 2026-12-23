@@ -43,10 +43,7 @@ function fakeAgent() {
           ],
           summary: "记录称呼、饮食和考试",
         }),
-        sessionId: "ses_memory",
         usage: null,
-        agent: "qq-code",
-        model: "test/model",
       };
     },
   };

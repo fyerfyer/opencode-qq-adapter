@@ -6,12 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { AuditTrail } from "../../src/observability/audit.js";
 import { buildLogger } from "../../src/observability/logger.js";
 import { PluginHost } from "../../src/plugins/host.js";
-import type {
-  AgentMessage,
-  AgentPort,
-  AgentSession,
-  AgentSessionInput,
-} from "../../src/ports/agent.js";
+import type { AgentPort } from "../../src/ports/agent.js";
 import { MessageSender } from "../../src/qq/sender.js";
 import { SqliteStore } from "../../src/store/sqlite.js";
 import { FakeOneBot, makeIncomingMessage, makeTestConfig, waitFor } from "../helpers/fakes.js";
@@ -28,10 +23,7 @@ afterEach(async () => {
 
 interface FakeAgentState {
   agent: AgentPort;
-  createInputs: AgentSessionInput[];
-  prompts: Array<{ sessionId: string; text: string }>;
-  deleted: string[];
-  interrupted: string[];
+  generateCalls: Array<{ prompt: string; signal?: AbortSignal }>;
   maxActive: number;
   slow: boolean;
 }
@@ -39,18 +31,11 @@ interface FakeAgentState {
 function makeFakeAgent(options: { slow?: boolean } = {}): FakeAgentState {
   const state: FakeAgentState = {
     agent: {} as AgentPort,
-    createInputs: [],
-    prompts: [],
-    deleted: [],
-    interrupted: [],
+    generateCalls: [],
     maxActive: 0,
     slow: options.slow === true,
   };
   let active = 0;
-  let counter = 0;
-  const prompts = new Map<string, string>();
-  const sessions = new Map<string, AgentSession>();
-
   state.agent = {
     async start() {},
     async stop() {},
@@ -63,84 +48,49 @@ function makeFakeAgent(options: { slow?: boolean } = {}): FakeAgentState {
         error: null,
       };
     },
-    async createSession(input: AgentSessionInput): Promise<AgentSession> {
-      state.createInputs.push(input);
-      counter += 1;
-      const session: AgentSession = {
-        id: `ses_${counter}`,
-        title: input.title ?? null,
-        agent: input.agent ?? null,
-        model: input.model ?? null,
-        projectId: null,
-        created: Date.now(),
-        updated: Date.now(),
-        cost: 0,
-        tokens: null,
-      };
-      sessions.set(session.id, session);
-      return session;
+    async createSession() {
+      throw new Error("stateless utility must not create sessions");
     },
-    async getSession(sessionId: string) {
-      return sessions.get(sessionId) ?? null;
+    async getSession() {
+      return null;
     },
-    async deleteSession(sessionId: string) {
-      state.deleted.push(sessionId);
-      sessions.delete(sessionId);
+    async deleteSession() {
+      throw new Error("stateless utility must not delete sessions");
     },
-    async prompt(input) {
-      state.prompts.push(input);
-      prompts.set(input.sessionId, input.text);
-      return { messageId: `msg_${state.prompts.length}`, created: Date.now() };
+    async prompt() {
+      throw new Error("stateless utility must not prompt sessions");
     },
-    async waitForCompletion(sessionId, signal) {
+    async waitForCompletion() {
+      throw new Error("stateless utility must not wait sessions");
+    },
+    async interrupt() {
+      return false;
+    },
+    async generateText(input) {
+      state.generateCalls.push(input);
       active += 1;
       state.maxActive = Math.max(state.maxActive, active);
       try {
         if (state.slow) {
           await new Promise<void>((_resolve, reject) => {
-            const abort = (): void => reject(new Error("aborted"));
-            if (signal?.aborted === true) abort();
-            else signal?.addEventListener("abort", abort, { once: true });
+            const abort = (): void => reject(new Error("utility aborted"));
+            if (input.signal?.aborted === true) abort();
+            else input.signal?.addEventListener("abort", abort, { once: true });
           });
         } else {
           await new Promise((resolve) => setTimeout(resolve, 5));
         }
+        return { text: `reply:${input.prompt}` };
       } finally {
         active -= 1;
       }
-      if (state.slow) throw new Error(`session ${sessionId} aborted`);
     },
-    async interrupt(sessionId: string) {
-      state.interrupted.push(sessionId);
-      return true;
-    },
-    async updatePermissions() {},
     async listPermissions() {
       return [];
     },
     async replyPermission() {},
-    async listMessages(sessionId: string): Promise<AgentMessage[]> {
-      if (state.slow) return [];
-      const text = prompts.get(sessionId) ?? "";
-      return [
-        {
-          id: `assistant_${sessionId}`,
-          type: "assistant",
-          text: `reply:${text}`,
-          created: Date.now(),
-          error: null,
-          cost: 0.01,
-          agent: "resolved-agent",
-          model: "resolved/model",
-          tokens: {
-            input: 10,
-            output: 5,
-            reasoning: 0,
-            cacheRead: 0,
-            cacheWrite: 0,
-          },
-        },
-      ];
+    async listMessages() {
+      return [];
     },
     async listModels() {
       return [];
@@ -148,6 +98,7 @@ function makeFakeAgent(options: { slow?: boolean } = {}): FakeAgentState {
     async listAgents() {
       return [];
     },
+    async reloadConfig() {},
     async listSessions() {
       return [];
     },
@@ -224,9 +175,9 @@ function utilityCommand(name = "fx-utility", rawArgs = "hi") {
 }
 
 describe("PluginHost utility agent", () => {
-  it("runs a tool-free ephemeral session and audits usage", async () => {
+  it("runs a stateless generation without creating a session and audits usage", async () => {
     const fake = makeFakeAgent();
-    const { host, store, onebot, root } = await makeHost(
+    const { host, store, onebot } = await makeHost(
       { "utility-fixture": fixture("utility") },
       fake.agent,
     );
@@ -234,34 +185,23 @@ describe("PluginHost utility agent", () => {
     await host.dispatchCommand(utilityCommand());
     await waitFor(() => onebot.texts().includes("reply:hi"), 1000, "utility reply");
 
-    const pluginDir = join(root, "plugins", "utility-fixture");
-    expect(fake.createInputs[0]).toMatchObject({
-      directory: pluginDir,
-      agent: "qq-code",
-      permissions: [{ action: "*", resource: "*", effect: "deny" }],
-    });
-    expect(fake.createInputs[0]).not.toHaveProperty("model");
-    expect(fake.prompts[0]?.text).toBe("hi");
-    expect(fake.deleted).toEqual(["ses_1"]);
+    expect(fake.generateCalls[0]?.prompt).toBe("hi");
     const audit = store.audit.listRecent(10).find((record) => record.action === "plugin.agent");
     expect(audit).toBeDefined();
-    expect(audit?.detail).toMatchObject({
-      agent: "resolved-agent",
-      model: "resolved/model",
-    });
+    expect(audit?.detail).toMatchObject({ ok: true });
+    expect(audit?.detail).not.toHaveProperty("sessionId");
     expect(JSON.stringify(audit?.detail)).toContain("fixture.utility");
     expect(JSON.stringify(audit?.detail)).toContain("costUsd");
   });
 
-  it("uses opencode.default_agent for the core utility run", async () => {
+  it("does not require opencode.default_agent for utility calls", async () => {
     const fake = makeFakeAgent();
     const { host, onebot } = await makeHost({ "utility-fixture": fixture("utility") }, fake.agent, {
-      defaultAgent: "custom-core",
+      defaultAgent: null,
     });
     await host.dispatchCommand(utilityCommand());
     await waitFor(() => onebot.texts().includes("reply:hi"), 1000, "utility reply");
-    expect(fake.createInputs[0]).toMatchObject({ agent: "custom-core" });
-    expect(fake.createInputs[0]).not.toHaveProperty("model");
+    expect(fake.generateCalls).toHaveLength(1);
   });
 
   it("serializes utility runs per plugin", async () => {
@@ -270,7 +210,7 @@ describe("PluginHost utility agent", () => {
     await host.dispatchCommand(utilityCommand("fx-utility-twice", ""));
     await waitFor(() => onebot.texts().includes("reply:a|reply:b"), 1000, "serialized reply");
     expect(fake.maxActive).toBe(1);
-    expect(fake.createInputs).toHaveLength(2);
+    expect(fake.generateCalls).toHaveLength(2);
   });
 
   it("requires the agent capability in the manifest", async () => {
@@ -285,7 +225,7 @@ describe("PluginHost utility agent", () => {
       1000,
       "capability denial",
     );
-    expect(fake.createInputs).toHaveLength(0);
+    expect(fake.generateCalls).toHaveLength(0);
   });
 
   it("reports a clear error when the bridge has no agent port", async () => {
@@ -304,11 +244,10 @@ describe("PluginHost utility agent", () => {
     const fake = makeFakeAgent({ slow: true });
     const { host, onebot } = await makeHost({ "utility-fixture": fixture("utility") }, fake.agent);
     const pending = host.dispatchCommand(utilityCommand("fx-utility-slow", ""));
-    await waitFor(() => fake.createInputs.length === 1, 1000, "slow session created");
+    await waitFor(() => fake.generateCalls.length === 1, 1000, "slow generation started");
     await host.stop();
     await pending;
-    expect(fake.interrupted).toEqual(["ses_1"]);
-    expect(fake.deleted).toEqual(["ses_1"]);
+    expect(fake.generateCalls[0]?.signal?.aborted).toBe(true);
     expect(onebot.texts().some((text) => text.includes("error:"))).toBe(true);
   });
 });

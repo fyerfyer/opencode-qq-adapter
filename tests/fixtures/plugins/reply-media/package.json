@@ -6,9 +6,11 @@
     "id": "reply-media-fixture",
     "name": "Reply media fixture",
     "version": "0.1.0",
-    "apiVersion": 2,
+    "apiVersion": 3,
     "description": "Exercises ordered text/image reply plans",
-    "capabilities": ["hooks"],
+    "capabilities": [
+      "hooks"
+    ],
     "engines": {
       "opencodeQq": ">=0.2.0 <0.3.0"
     },

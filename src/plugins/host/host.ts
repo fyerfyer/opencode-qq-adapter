@@ -12,7 +12,6 @@ import type {
   PluginAdminResult,
   PluginConfigReloadContext,
   PluginConversationProfile,
-  PluginEventMap,
   PluginLogger,
   PluginSessionMutationResult,
 } from "../sdk.js";
@@ -76,8 +75,6 @@ export class PluginHost {
     this.#pluginsDir = resolve(this.#config.storage.plugins_dir);
     this.#utility = new UtilityRunner({
       ...(options.agent !== undefined ? { agent: options.agent } : {}),
-      config: this.#config,
-      logger: this.#logger,
       audit: this.#audit,
       now: this.#now,
     });
@@ -230,10 +227,6 @@ export class PluginHost {
     return this.#hooks.configReloaded(context);
   }
 
-  async emit<K extends keyof PluginEventMap>(type: K, event: PluginEventMap[K]): Promise<void> {
-    return this.#hooks.emit(type, event);
-  }
-
   #createContext(
     instance: Parameters<typeof createPluginContext>[0],
     options: unknown,
@@ -254,16 +247,16 @@ export class PluginHost {
     } satisfies PluginContextServices);
   }
 
-  #setProject(
+  async #setProject(
     pluginId: string,
     chatKey: string,
     projectId: string,
     actorQq: number,
-  ): PluginSessionMutationResult {
+  ): Promise<PluginSessionMutationResult> {
     if (this.#sessionActions === undefined) {
       return { ok: false, reason: "当前 bridge 未提供会话变更能力。" };
     }
-    const result = this.#sessionActions.setProject({
+    const result = await this.#sessionActions.setProject({
       pluginId,
       chatKey,
       projectId,
@@ -274,25 +267,27 @@ export class PluginHost {
       actorQq,
       chatKey,
       projectId,
-      workspaceId: null,
       action: result.ok ? "plugin.session_project" : "plugin.session_project_denied",
       detail: { pluginId, projectId, ...(result.reason ? { reason: result.reason } : {}) },
     });
     return result;
   }
 
-  #resetSession(pluginId: string, chatKey: string, actorQq: number): PluginSessionMutationResult {
+  async #resetSession(
+    pluginId: string,
+    chatKey: string,
+    actorQq: number,
+  ): Promise<PluginSessionMutationResult> {
     if (this.#sessionActions === undefined) {
       return { ok: false, reason: "当前 bridge 未提供会话变更能力。" };
     }
     const conversation = this.#conversations.getConversation(chatKey);
-    const result = this.#sessionActions.reset({ pluginId, chatKey, actorQq });
+    const result = await this.#sessionActions.reset({ pluginId, chatKey, actorQq });
     this.#audit.record({
       ts: this.#now(),
       actorQq,
       chatKey,
       projectId: conversation?.projectId ?? null,
-      workspaceId: conversation?.workspaceId ?? null,
       action: result.ok ? "plugin.session_reset" : "plugin.session_reset_denied",
       detail: { pluginId, ...(result.reason ? { reason: result.reason } : {}) },
     });

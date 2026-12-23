@@ -14,7 +14,6 @@ import type {
   PluginConversationProfile,
   PluginDefinition,
   PluginDisposer,
-  PluginEventMap,
   PluginHooksDefinition,
   PluginManifest,
   PluginRole,
@@ -34,8 +33,12 @@ export interface PluginSessionActions {
     chatKey: string;
     projectId: string;
     actorQq: number;
-  }): PluginSessionMutationResult;
-  reset(input: { pluginId: string; chatKey: string; actorQq: number }): PluginSessionMutationResult;
+  }): Promise<PluginSessionMutationResult>;
+  reset(input: {
+    pluginId: string;
+    chatKey: string;
+    actorQq: number;
+  }): Promise<PluginSessionMutationResult>;
 }
 
 export interface PluginHostOptions {
@@ -126,11 +129,6 @@ export type AdminPathSegment =
   | { kind: "param"; name: string }
   | { kind: "wildcard" };
 
-export interface EventSubscription {
-  type: keyof PluginEventMap;
-  handler: (event: unknown) => void | Promise<void>;
-}
-
 export interface PluginInstance {
   id: string;
   order: number;
@@ -144,7 +142,6 @@ export interface PluginInstance {
   dataDir: string;
   commands: Map<string, RegisteredCommand>;
   hooks: RegisteredHook[];
-  events: EventSubscription[];
   adminRoutes: RegisteredAdminRoute[];
   adminPages: PluginAdminPage[];
   disposers: PluginDisposer[];

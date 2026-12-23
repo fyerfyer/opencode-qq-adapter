@@ -6,9 +6,11 @@
     "id": "commands-only-fixture",
     "name": "Commands only fixture",
     "version": "0.1.0",
-    "apiVersion": 2,
+    "apiVersion": 3,
     "description": "Checks that command context still respects messages/sessions capabilities",
-    "capabilities": ["commands"],
+    "capabilities": [
+      "commands"
+    ],
     "entry": "./index.ts"
   }
 }

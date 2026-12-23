@@ -1,10 +1,8 @@
 import type { PluginConfig } from "../../config/schema.js";
 import type { ConversationRecord } from "../../domain/conversation.js";
 import type { IncomingMessage, QuotedMessage } from "../../domain/message.js";
-import type { AgentMessage } from "../../ports/agent.js";
 import type { LoadedPluginModule } from "../manifest.js";
 import type {
-  PluginAgentResult,
   PluginChat,
   PluginCommandDefinition,
   PluginConversation,
@@ -115,7 +113,6 @@ export function toPluginConversation(
   if (conversation === null) return null;
   return {
     projectId: conversation.projectId,
-    workspaceId: conversation.workspaceId,
     sessionId: conversation.sessionId,
     agent: conversation.agent,
     model: conversation.model,
@@ -151,27 +148,6 @@ export function toPluginQuote(quote: QuotedMessage): PluginQuotedMessage {
       ? { unavailableReason: quote.unavailableReason }
       : {}),
   };
-}
-
-export function sumUtilityUsage(messages: AgentMessage[]): PluginAgentResult["usage"] {
-  let cost = 0;
-  const tokens = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 };
-  let found = false;
-  for (const message of messages) {
-    if (message.cost !== null) {
-      cost += message.cost;
-      found = true;
-    }
-    if (message.tokens !== null) {
-      tokens.input += message.tokens.input;
-      tokens.output += message.tokens.output;
-      tokens.reasoning += message.tokens.reasoning;
-      tokens.cacheRead += message.tokens.cacheRead;
-      tokens.cacheWrite += message.tokens.cacheWrite;
-      found = true;
-    }
-  }
-  return found ? { cost, tokens } : null;
 }
 
 export function sameSpec(left: PluginConfig, right: PluginConfig): boolean {

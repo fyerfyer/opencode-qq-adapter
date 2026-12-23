@@ -31,14 +31,14 @@ export function registerRpCommand(commands: PluginCommands, runtime: RoleplayRun
           runtime.bindings.set({ ...binding, enabled: false, updatedAt: Date.now() });
           const restoreTo = binding.previousProjectId ?? runtime.options.fallbackProject;
           if (restoreTo === null) {
-            runtime.sessions.reset(chatKey, command.actor);
+            await runtime.sessions.reset(chatKey, command.actor);
             return "角色扮演已关闭。当前没有可恢复的项目，请发送 !use 项目 选择 coding 项目。";
           }
-          const restored = runtime.sessions.setProject(chatKey, restoreTo, command.actor);
+          const restored = await runtime.sessions.setProject(chatKey, restoreTo, command.actor);
           if (!restored.ok) {
             return `已关闭角色扮演，但恢复原项目失败：${restored.reason ?? "未知原因"}`;
           }
-          runtime.sessions.reset(chatKey, command.actor);
+          await runtime.sessions.reset(chatKey, command.actor);
           return "角色扮演已关闭。下次发送 !persona use 角色ID 可以重新开启。";
         }
 

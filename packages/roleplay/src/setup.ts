@@ -122,7 +122,6 @@ export async function runRoleplaySetup(
   projects[projectId] = {
     path: personasDir,
     description: "Roleplay personas (internal)",
-    workspace: "none",
     agent: typeof existingProject?.agent === "string" ? existingProject.agent : "qq-code",
     model: null,
     hidden: true,
@@ -258,9 +257,6 @@ export async function runRoleplayDoctor(
         "personas_dir 与 project.path 一致",
         `${personasDir} ↔ ${projectPath}`,
       ),
-    );
-    checks.push(
-      check("workspace", project.workspace === "none", "workspace: none", String(project.workspace)),
     );
     checks.push(check("hidden", project.hidden === true, "hidden: true", String(project.hidden)));
     checks.push(

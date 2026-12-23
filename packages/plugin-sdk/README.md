@@ -2,9 +2,9 @@
 
 Experimental SDK for building QQ-side plugins for [`opencode-qq-adapter`](https://github.com/fyerfyer/opencode-qq-adapter).
 
-A plugin is trusted code that runs inside the bridge process. It can register QQ commands, inject prompt context, observe run completion, send text/images/files through the core media pipeline, and persist data in its own directory. Plugins cannot install or select Agents/models/workspaces/permissions, replace the permission engine, or access core SQLite tables. Every QQ run, including background utility runs, uses the core Agent (`opencode.default_agent`, fallback `qq-code`).
+A plugin is trusted code that runs inside the bridge process. It can register QQ commands, inject prompt context, observe run completion, send text/images/files through the core media pipeline, and persist data in its own directory. Plugins cannot install or select Agents/models/permissions, replace the permission engine, or access core SQLite tables. Main QQ/Roleplay runs use the core OpenCode session path; `agent.complete` uses stateless OpenCode text generation without creating a session.
 
-The SDK is at API v2. Additive changes are expected; breaking changes require a new `PLUGIN_API_VERSION`. v2 removed the unreachable `groupMode` / `allowGroupShared` surface: QQ group chats always use one independent conversation per member.
+The SDK is at API v3. Additive changes are expected; breaking changes require a new `PLUGIN_API_VERSION`. v3 removes `workspaceId`, `promptText`, the duplicate `events` capability/`ctx.events`/`PluginEventMap`, and session-scoped utility results; `agent.complete` is stateless.
 
 ## Extension types
 
@@ -44,7 +44,7 @@ my-plugin/
     "id": "my-plugin",
     "name": "My plugin",
     "version": "0.1.0",
-    "apiVersion": 2,
+    "apiVersion": 3,
     "description": "Example plugin",
     "capabilities": ["commands", "messages", "hooks", "admin"],
     "engines": { "opencodeQq": ">=0.2.0 <0.3.0" },
@@ -135,8 +135,7 @@ Managed code lives under `<storage.plugins_dir>/.managed/<plugin-id>/`; plugin d
 | `ctx.hooks` | `hooks` | `resolveConversationProfile`, `beforePrompt`, `formatReply`, `afterRun`, `onConfigReload` |
 | `ctx.messages` / `command.sendImage` / `command.sendFile` | `messages` | Send images and files |
 | `ctx.sessions` / `command.conversation` | `sessions` | Read the conversation binding; guarded `setProject` / `reset` |
-| `ctx.events` | `events` | Subscribe to `run.finished` / `config.reloaded` |
-| `ctx.agent` | `agent` | One-shot OpenCode utility run for background work |
+| `ctx.agent` | `agent` | Stateless one-shot generation for background work |
 | `ctx.admin` | `admin` | Plugin-owned JSON/image routes under `/admin/api/plugins/<id>/*` and optional page metadata |
 | `ctx.storage` / `ctx.dataDir` | — | Isolated JSON/text files |
 | `ctx.logger` | — | Plugin-prefixed structured logging |
@@ -213,7 +212,7 @@ Core command names are reserved. Duplicate names/aliases between plugins also fa
 
 ## Run profile and reply plan
 
-A plugin can select a read-only directory for a run and split the final reply into QQ-sized segments. The core owns agent, model, workspace and permissions; a plugin cannot override them:
+A plugin can select a directory inside the target root for a run and split the final reply into QQ-sized segments. The core owns agent, model and permissions; a plugin cannot override them:
 
 ```ts
 context.hooks.register({
@@ -239,10 +238,10 @@ context.hooks.register({
 
 Rules:
 
-- The profile may return only `directory`. Agent, model and workspace are owned by the project/Agent config and cannot be set by plugins.
-- `directory` is only accepted for projects configured with `workspace: none`.
-- The core resolves both paths with `realpath`; the run directory must stay inside the configured project root.
-- A profile cannot widen permissions; the core still compiles the ruleset from YAML policy.
+- The profile may return only `directory`. Agent, model and permissions are owned by the target/OpenCode agent config and cannot be set by plugins.
+- `directory` must resolve inside the configured target root (realpath check).
+- The core resolves both paths with `realpath`; the run directory must stay inside the configured target root.
+- A profile cannot widen permissions; permissions live in OpenCode agent configuration.
 - `formatReply` may return at most 8 non-empty segments; delays are clamped to 5 seconds and the total text to 8,000 characters.
 - Image paths are relative to the plugin data directory. The core resolves `realpath`, rejects escapes, validates PNG/JPEG/GIF/WebP magic bytes and `security.max_outbound_image_bytes`, and caps images with `qq.max_reply_images` (default 2).
 - Ordered segments are sent sequentially; `!stop` is checked between segments. A failed image is logged and skipped without aborting later text.
@@ -268,7 +267,7 @@ Quoted text is user-provided context, not an instruction. The core marks it expl
 
 ## Background utility runs
 
-`ctx.agent.complete()` runs an ephemeral OpenCode session in the plugin data directory. Every tool is denied, the session is deleted afterwards, and the run does not touch any QQ conversation:
+`ctx.agent.complete()` calls OpenCode stateless text generation (`generate`). It creates no OpenCode session, has no tools/history, and does not touch any QQ conversation:
 
 ```ts
 context.hooks.register({
@@ -284,7 +283,7 @@ context.hooks.register({
       })
       .then((result) => {
         context.logger.info(
-          { text: result.text.slice(0, 80), agent: result.agent, model: result.model },
+          { text: result.text.slice(0, 80) },
           "utility done",
         );
       });
@@ -294,11 +293,11 @@ context.hooks.register({
 
 Rules:
 
-- The prompt is the only input; utility runs cannot read files or send QQ messages.
-- The core chooses the Agent: `opencode.default_agent` in the bridge config, falling back to `qq-code`. Plugins cannot pass an `agent` or `model`, so the Agent frontmatter owns model selection.
-- The result includes the actual `agent` and `model` reported on the latest assistant message.
+- The prompt is the only input; utility runs cannot read files, use tools or send QQ messages.
+- Plugins cannot pass an `agent` or `model`; the stateless endpoint uses the OpenCode service's configured model.
+- The result returns `{ text, usage }` (`usage` is currently `null` for the stateless endpoint).
 - The core serializes utility runs per plugin (at most 3 pending) and aborts them when the plugin is disposed.
-- Timeouts are clamped to 5s–300s. Cost and token usage are written to the audit log as `plugin.agent`; prompt content is not.
+- Timeouts are clamped to 5s–300s. Runs are written to the audit log as `plugin.agent`; prompt content is not.
 
 ## Group-aware commands
 
@@ -370,4 +369,4 @@ console.log(harness.sent);
 await harness.dispose();
 ```
 
-The harness exercises registration, options validation, commands, hooks, events, and storage without starting QQ or OpenCode. Media sends are recorded. Profile and reply hooks can be exercised with `harness.resolveProfile(context)` and `harness.formatReply(context)`; `harness.sessionCalls` records guarded project and session mutations.
+The harness exercises registration, options validation, commands, hooks, and storage without starting QQ or OpenCode. Media sends are recorded. Profile and reply hooks can be exercised with `harness.resolveProfile(context)` and `harness.formatReply(context)`; `harness.sessionCalls` records guarded project and session mutations.

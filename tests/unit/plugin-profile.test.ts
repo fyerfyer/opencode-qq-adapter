@@ -35,7 +35,6 @@ async function makeHost(options: { directory?: string } = {}) {
   config.projects.demo = {
     ...demo,
     path: personas,
-    workspace: "none",
   };
   config.plugins = {
     "profile-fixture": {
@@ -52,11 +51,11 @@ async function makeHost(options: { directory?: string } = {}) {
   const audit = new AuditTrail(store, logger);
   const sessionCalls: Array<Record<string, unknown>> = [];
   const sessionActions: PluginSessionActions = {
-    setProject(input) {
+    async setProject(input) {
       sessionCalls.push({ action: "setProject", ...input });
       return { ok: true };
     },
-    reset(input) {
+    async reset(input) {
       sessionCalls.push({ action: "reset", ...input });
       return { ok: true };
     },
@@ -85,7 +84,6 @@ function activeRun(overrides: Partial<ActiveRun> = {}): ActiveRun {
     id: "run_profile",
     chatKey: "private:20000",
     projectId: "demo",
-    workspaceId: null,
     sessionId: "ses_profile",
     actorQq: 20000,
     status: "running",
@@ -99,7 +97,6 @@ function activeRun(overrides: Partial<ActiveRun> = {}): ActiveRun {
     record,
     message: makeIncomingMessage({ text: "hello from fixture" }),
     rawText: "raw hello",
-    permissions: [],
     profile: null,
     abort: new AbortController(),
     stopRequested: false,
@@ -107,8 +104,6 @@ function activeRun(overrides: Partial<ActiveRun> = {}): ActiveRun {
     agentError: null,
     partialText: "",
     usage: null,
-    workspaceId: null,
-    workspacePath: null,
     replyText: null,
     ...overrides,
   };
@@ -126,7 +121,7 @@ describe("PluginHost conversation profile", () => {
   it("ignores plugin-supplied agent, model and workspace fields", async () => {
     const { config, logger, persona } = await makeHost();
     const profile = await normalizePluginProfile({
-      raw: { directory: persona, agent: "x", model: "y", workspace: "none" },
+      raw: { directory: persona, agent: "x", model: "y" },
       projectId: "demo",
       pluginId: "profile-fixture",
       config,

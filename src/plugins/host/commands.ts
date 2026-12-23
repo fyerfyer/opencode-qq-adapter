@@ -119,7 +119,6 @@ export class PluginCommandDispatcher {
         actorQq: actor,
         chatKey: input.message.chat.chatKey,
         projectId: conversation?.projectId ?? null,
-        workspaceId: conversation?.workspaceId ?? null,
         action: "plugin.command",
         detail: {
           pluginId: instance.id,
@@ -135,7 +134,6 @@ export class PluginCommandDispatcher {
         actorQq: actor,
         chatKey: input.message.chat.chatKey,
         projectId: conversation?.projectId ?? null,
-        workspaceId: conversation?.workspaceId ?? null,
         action: "plugin.command_failed",
         detail: { pluginId: instance.id, command: definition.name, error: message },
       });
@@ -191,7 +189,6 @@ export class PluginCommandDispatcher {
       actorQq: input.message.userId,
       chatKey: input.message.chat.chatKey,
       projectId: null,
-      workspaceId: null,
       action: "plugin.command_denied",
       detail: { pluginId: instance.id, command: command.name, reason },
     });

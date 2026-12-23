@@ -130,11 +130,6 @@ describe("Plugin SDK + QQ routing contract", () => {
     expect(lastRun.status).toBe("completed");
     expect(lastRun.error).toBeNull();
 
-    const eventPath = join(projectPath, "plugins", "hello-fixture", "event.json");
-    await waitForFile(eventPath);
-    const event = JSON.parse(await readFile(eventPath, "utf8")) as { type: string };
-    expect(event.type).toBe("run.finished");
-
     const status = app.plugins.status();
     expect(status.loaded).toBe(1);
     expect(status.failed).toBe(1);

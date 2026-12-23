@@ -6,9 +6,11 @@
     "id": "no-agent-fixture",
     "name": "No agent fixture",
     "version": "0.1.0",
-    "apiVersion": 2,
+    "apiVersion": 3,
     "description": "Plugin host capability fixture",
-    "capabilities": ["commands"],
+    "capabilities": [
+      "commands"
+    ],
     "engines": {
       "opencodeQq": ">=0.2.0 <0.3.0"
     },

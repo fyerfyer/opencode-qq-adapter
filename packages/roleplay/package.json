@@ -31,7 +31,7 @@
     "id": "roleplay",
     "name": "Roleplay",
     "version": "0.5.0",
-    "apiVersion": 2,
+    "apiVersion": 3,
     "description": "Character Card V2/V3 roleplay with worldbook recursion, Jev-routed emotion stickers, Markdown memory and raw transcript retrieval",
     "capabilities": [
       "commands",
@@ -58,8 +58,8 @@
   },
   "dependencies": {
     "@character-foundry/character-foundry": "^0.6.0",
-    "@opencode-qq/memory": "workspace:*",
-    "@opencode-qq/plugin-sdk": "workspace:*",
+    "@opencode-qq/memory": "workspace:^",
+    "@opencode-qq/plugin-sdk": "workspace:^",
     "better-sqlite3": "^12.4.1",
     "sharp": "^0.35.5",
     "yaml": "^2.8.1"

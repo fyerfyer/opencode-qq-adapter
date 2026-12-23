@@ -6,9 +6,12 @@
     "id": "utility-fixture",
     "name": "Utility fixture",
     "version": "0.1.0",
-    "apiVersion": 2,
+    "apiVersion": 3,
     "description": "Plugin host utility-agent fixture",
-    "capabilities": ["commands", "agent"],
+    "capabilities": [
+      "commands",
+      "agent"
+    ],
     "engines": {
       "opencodeQq": ">=0.2.0 <0.3.0"
     },

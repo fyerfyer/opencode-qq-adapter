@@ -55,7 +55,6 @@ function activeRun(): ActiveRun {
       id: "run_after_run_gate",
       chatKey: "private:20000",
       projectId: "demo",
-      workspaceId: null,
       sessionId: null,
       actorQq: 20000,
       status: "completed",
@@ -67,7 +66,6 @@ function activeRun(): ActiveRun {
     },
     message: makeIncomingMessage({ text: "prompt" }),
     rawText: "prompt",
-    permissions: [],
     profile: null,
     abort: new AbortController(),
     stopRequested: false,
@@ -75,8 +73,6 @@ function activeRun(): ActiveRun {
     agentError: null,
     partialText: "",
     usage: null,
-    workspaceId: null,
-    workspacePath: null,
     replyText: "answer",
   };
 }

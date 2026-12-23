@@ -16,7 +16,6 @@ import type {
   PluginConversationProfile,
   PluginDefinition,
   PluginDisposer,
-  PluginEventMap,
   PluginFileInput,
   PluginHooksDefinition,
   PluginImageInput,
@@ -86,7 +85,6 @@ export interface PluginHarness<TOptions = Record<string, unknown>> {
   beforePrompt(context: PluginPromptContext): Promise<PluginPromptPatch | undefined>;
   formatReply(context: PluginReplyContext): Promise<PluginReplyPlan | null>;
   afterRun(context: PluginRunContext): Promise<void>;
-  emit<K extends keyof PluginEventMap>(type: K, event: PluginEventMap[K]): Promise<void>;
   dispatchAdmin(
     method: PluginAdminMethod,
     path: string,
@@ -113,10 +111,6 @@ export async function createPluginHarness<TOptions = Record<string, unknown>>(
   const logger = options.logger ?? silentLogger();
   const commands = new Map<string, PluginCommandDefinition>();
   const hooks: PluginHooksDefinition[] = [];
-  const events: Array<{
-    type: keyof PluginEventMap;
-    handler: (event: unknown) => void | Promise<void>;
-  }> = [];
   const sent: HarnessSend[] = [];
   const sessionCalls: HarnessSessionCall[] = [];
   const agentCalls: PluginAgentCompletion[] = [];
@@ -153,23 +147,6 @@ export async function createPluginHarness<TOptions = Record<string, unknown>>(
       return () => {
         const index = hooks.indexOf(registered);
         if (index >= 0) hooks.splice(index, 1);
-      };
-    },
-  };
-
-  const eventsApi = {
-    on: <K extends keyof PluginEventMap>(
-      type: K,
-      handler: (event: PluginEventMap[K]) => void | Promise<void>,
-    ): (() => void) => {
-      const subscription = {
-        type,
-        handler: handler as (event: unknown) => void | Promise<void>,
-      };
-      events.push(subscription);
-      return () => {
-        const index = events.indexOf(subscription);
-        if (index >= 0) events.splice(index, 1);
       };
     },
   };
@@ -214,8 +191,8 @@ export async function createPluginHarness<TOptions = Record<string, unknown>>(
       id: "test-plugin",
       name: "Test plugin",
       version: "0.0.0",
-      apiVersion: 2,
-      capabilities: ["commands", "hooks", "messages", "sessions", "events", "admin"],
+      apiVersion: 3,
+      capabilities: ["commands", "hooks", "messages", "sessions", "admin"],
     },
     config,
     dataDir,
@@ -226,16 +203,15 @@ export async function createPluginHarness<TOptions = Record<string, unknown>>(
     messages,
     sessions: {
       get: () => null,
-      setProject: (chatKey, projectId, actor) => {
+      setProject: async (chatKey, projectId, actor) => {
         sessionCalls.push({ action: "setProject", chatKey, projectId, actorQq: actor.qq });
         return { ok: true };
       },
-      reset: (chatKey, actor) => {
+      reset: async (chatKey, actor) => {
         sessionCalls.push({ action: "reset", chatKey, actorQq: actor.qq });
         return { ok: true };
       },
     },
-    events: eventsApi,
     agent: agentApi,
     admin: adminApi,
   };
@@ -308,11 +284,6 @@ export async function createPluginHarness<TOptions = Record<string, unknown>>(
     async afterRun(runContext: PluginRunContext): Promise<void> {
       for (const hook of hooks) await hook.afterRun?.(runContext);
     },
-    async emit<K extends keyof PluginEventMap>(type: K, event: PluginEventMap[K]): Promise<void> {
-      for (const subscription of events) {
-        if (subscription.type === type) await subscription.handler(event);
-      }
-    },
     async dispatchAdmin(
       method: PluginAdminMethod,
       path: string,
@@ -364,7 +335,6 @@ export async function createPluginHarness<TOptions = Record<string, unknown>>(
       for (const dispose of disposers.reverse()) await dispose();
       commands.clear();
       hooks.length = 0;
-      events.length = 0;
       if (ownedDataDir) await rm(dataDir, { recursive: true, force: true });
     },
   };

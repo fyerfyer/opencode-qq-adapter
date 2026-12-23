@@ -1,15 +1,7 @@
-import type { Logger } from "pino";
-import type { AppConfig } from "../../config/schema.js";
 import type { AuditTrail } from "../../observability/audit.js";
 import type { AgentPort } from "../../ports/agent.js";
 import type { PluginAgentCompletion, PluginAgentResult } from "../sdk.js";
-import {
-  describeError,
-  isRecord,
-  requireCapability,
-  sumUtilityUsage,
-  withTimeout,
-} from "./convert.js";
+import { describeError, isRecord, requireCapability, withTimeout } from "./convert.js";
 import type { PluginInstance } from "./types.js";
 
 const UTILITY_TIMEOUT_MS = 90_000;
@@ -18,7 +10,6 @@ const UTILITY_MAX_TIMEOUT_MS = 300_000;
 const UTILITY_MAX_PENDING = 3;
 const UTILITY_PROMPT_MAX_CHARS = 50_000;
 const DISPOSE_TIMEOUT_MS = 5_000;
-const DENY_ALL_PERMISSIONS = [{ action: "*", resource: "*", effect: "deny" as const }];
 
 interface NormalizedUtilityInput {
   prompt: string;
@@ -30,22 +21,18 @@ interface NormalizedUtilityInput {
 
 export interface UtilityRunnerOptions {
   agent?: AgentPort;
-  config: AppConfig;
-  logger: Logger;
   audit: AuditTrail;
   now: () => number;
 }
 
 /**
- * Runs tool-free utility sessions for plugins.
+ * Runs stateless utility generations for plugins.
  *
  * Work is serialized per plugin, bounded by a small pending queue and aborted
- * when the plugin is disposed or reloaded.
+ * when the plugin is disposed or reloaded. No OpenCode session is created.
  */
 export class UtilityRunner {
   readonly #agent: AgentPort | undefined;
-  readonly #coreAgent: string;
-  readonly #logger: Logger;
   readonly #audit: AuditTrail;
   readonly #now: () => number;
   readonly #chains = new Map<string, Promise<unknown>>();
@@ -54,8 +41,6 @@ export class UtilityRunner {
 
   constructor(options: UtilityRunnerOptions) {
     this.#agent = options.agent;
-    this.#coreAgent = options.config.opencode.default_agent ?? "qq-code";
-    this.#logger = options.logger;
     this.#audit = options.audit;
     this.#now = options.now;
   }
@@ -138,57 +123,20 @@ export class UtilityRunner {
     }, request.timeoutMs);
     timer.unref?.();
 
-    let sessionId: string | null = null;
-    let usage: PluginAgentResult["usage"] = null;
-    let resultAgent: string | null = null;
-    let resultModel: string | null = null;
     let errorMessage: string | null = null;
     try {
-      const session = await agent.createSession({
-        directory: instance.dataDir,
-        title: `plugin:${instance.id}:${request.label}`.slice(0, 120),
-        agent: this.#coreAgent,
-        permissions: DENY_ALL_PERMISSIONS,
-      });
-      sessionId = session.id;
-      await withTimeout(
-        agent.prompt({ sessionId, text: request.prompt }),
-        10_000,
-        "utility prompt admission",
-      );
-      await withTimeout(
-        agent.waitForCompletion(sessionId, controller.signal),
+      const result = await withTimeout(
+        agent.generateText({ prompt: request.prompt, signal: controller.signal }),
         request.timeoutMs + 1_000,
         "utility agent completion",
       );
-      const messages = await withTimeout(
-        agent.listMessages(sessionId, 20),
-        5_000,
-        "utility message read",
-      );
-      const latest = messages
-        .filter((message) => message.type === "assistant" && message.text.trim().length > 0)
-        .sort((left, right) => left.created - right.created)
-        .at(-1);
-      const text = latest?.text.trim();
-      if (latest === undefined || text === undefined || text.length === 0) {
+      const text = result.text.trim();
+      if (text.length === 0) {
         throw new Error("utility agent returned no text");
       }
-      usage = sumUtilityUsage(messages);
-      resultAgent = latest.agent;
-      resultModel = latest.model;
-      return {
-        text,
-        sessionId,
-        usage,
-        agent: resultAgent,
-        model: resultModel,
-      };
+      return { text, usage: null };
     } catch (error) {
       errorMessage = describeError(error);
-      if (sessionId !== null && controller.signal.aborted) {
-        await agent.interrupt(sessionId).catch(() => undefined);
-      }
       if (timedOut) {
         throw new Error(`utility agent timed out after ${request.timeoutMs}ms`);
       }
@@ -196,35 +144,21 @@ export class UtilityRunner {
     } finally {
       clearTimeout(timer);
       instanceSignal?.removeEventListener("abort", abortFromInstance);
-      if (sessionId !== null) {
-        await withTimeout(agent.deleteSession(sessionId), 5_000, "utility session delete").catch(
-          (error) => {
-            this.#logger.warn(
-              { err: error, pluginId: instance.id, sessionId },
-              "Failed to delete utility session",
-            );
-          },
-        );
-      }
       this.#audit.record({
         ts: this.#now(),
         actorQq: request.actorQq,
         chatKey: request.chatKey,
         projectId: null,
-        workspaceId: null,
         action: "plugin.agent",
         detail: {
           pluginId: instance.id,
           label: request.label,
-          agent: resultAgent,
-          model: resultModel,
-          sessionId,
           ok: errorMessage === null,
           ...(errorMessage !== null ? { error: errorMessage } : {}),
           durationMs: Math.max(0, this.#now() - startedAt),
-          costUsd: usage?.cost ?? 0,
-          inputTokens: usage?.tokens.input ?? 0,
-          outputTokens: usage?.tokens.output ?? 0,
+          costUsd: 0,
+          inputTokens: 0,
+          outputTokens: 0,
         },
       });
     }

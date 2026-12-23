@@ -181,7 +181,7 @@ export function createRoleplayRuntime(
         : options.fallbackProject);
 
     if (!alreadyOnProject) {
-      const switched = context.sessions.setProject(chatKey, options.projectId, command.actor);
+      const switched = await context.sessions.setProject(chatKey, options.projectId, command.actor);
       if (!switched.ok) return switched.reason ?? "切换项目失败。";
     }
     const needsReset =
@@ -190,7 +190,7 @@ export function createRoleplayRuntime(
       existing.namespace !== persona.id ||
       !alreadyOnProject;
     if (needsReset) {
-      const reset = context.sessions.reset(chatKey, command.actor);
+      const reset = await context.sessions.reset(chatKey, command.actor);
       if (!reset.ok) return reset.reason ?? "重置会话失败。";
     }
 

@@ -6,9 +6,11 @@
     "id": "admin-fixture",
     "name": "Admin fixture",
     "version": "0.1.0",
-    "apiVersion": 2,
+    "apiVersion": 3,
     "description": "Plugin admin API fixture",
-    "capabilities": ["admin"],
+    "capabilities": [
+      "admin"
+    ],
     "engines": {
       "opencodeQq": ">=0.2.0 <0.3.0"
     },

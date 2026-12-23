@@ -86,7 +86,6 @@ export async function normalizeReplyPlan(
         actorQq: active.message.userId,
         chatKey: active.message.chat.chatKey,
         projectId: active.record.projectId,
-        workspaceId: active.workspaceId,
         action: "plugin.reply_image",
         detail: {
           pluginId: instance.id,
