@@ -1,11 +1,25 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import type { ApprovalRecord } from "../../src/domain/approval.js";
-import { MIGRATIONS } from "../../src/store/migrations.js";
+import {
+  applyMigrations,
+  loadMigrations,
+  MIGRATIONS,
+  type Migration,
+} from "../../src/store/migrations.js";
 import { SqliteStore } from "../../src/store/sqlite.js";
+
+async function withTempDir<T>(prefix: string, fn: (dir: string) => Promise<T>): Promise<T> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  try {
+    return await fn(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
 
 function approval(overrides: Partial<ApprovalRecord> = {}): ApprovalRecord {
   return {
@@ -114,6 +128,52 @@ describe("SqliteStore M2 repositories", () => {
     store.close();
   });
 
+  it("fails fast when the database has migrations newer than this build", () => {
+    const db = new Database(":memory:");
+    applyMigrations(db, MIGRATIONS);
+    db.prepare("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)").run(6, 1);
+    expect(() => applyMigrations(db, MIGRATIONS)).toThrow(/高于当前程序支持的最大版本 5/);
+    db.close();
+  });
+
+  it("fails fast when the database has an unknown migration version", () => {
+    const db = new Database(":memory:");
+    db.exec(
+      "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)",
+    );
+    db.prepare("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)").run(0, 1);
+    expect(() => applyMigrations(db, MIGRATIONS)).toThrow(/未知迁移版本 0/);
+    db.close();
+  });
+
+  it("rolls back DDL and schema_migrations record when a migration fails", () => {
+    const db = new Database(":memory:");
+    const fakeMigrations: Migration[] = [
+      { version: 1, sql: "CREATE TABLE good_table (id INTEGER PRIMARY KEY);" },
+      {
+        version: 2,
+        sql: `
+          CREATE TABLE half_table (id INTEGER PRIMARY KEY);
+          ALTER TABLE missing_table ADD COLUMN nope TEXT;
+        `,
+      },
+    ];
+
+    expect(() => applyMigrations(db, fakeMigrations)).toThrow();
+    const tables = (
+      db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{
+        name: string;
+      }>
+    ).map((row) => row.name);
+    expect(tables).toContain("good_table");
+    expect(tables).not.toContain("half_table");
+    const applied = db
+      .prepare("SELECT version FROM schema_migrations ORDER BY version")
+      .all() as Array<{ version: number }>;
+    expect(applied.map((row) => row.version)).toEqual([1]);
+    db.close();
+  });
+
   it("migrates legacy databases by dropping workspaces and adding queue columns", async () => {
     const root = await mkdtemp(join(tmpdir(), "qq-store-migrate-"));
     const path = join(root, "legacy.db");
@@ -159,5 +219,57 @@ describe("SqliteStore M2 repositories", () => {
     );
     expect(names).not.toContain("workspace_id");
     check.close();
+  });
+});
+
+describe("store SQL migrations loader", () => {
+  it("loads five SQL migrations with continuous ascending versions", () => {
+    expect(MIGRATIONS.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5]);
+    for (const migration of MIGRATIONS) {
+      expect(migration.sql.trim().length).toBeGreaterThan(0);
+    }
+    expect(MIGRATIONS[0]?.sql).toContain("CREATE TABLE IF NOT EXISTS conversations");
+    expect(MIGRATIONS[4]?.sql).toContain("DROP TABLE IF EXISTS workspaces");
+  });
+
+  it("loads valid migrations from a directory in version order", async () => {
+    await withTempDir("qq-migrations-load-", async (root) => {
+      await writeFile(join(root, "0002_second.sql"), "SELECT 2;");
+      await writeFile(join(root, "0001_first.sql"), "SELECT 1;");
+      expect(loadMigrations(root)).toEqual([
+        { version: 1, sql: "SELECT 1;" },
+        { version: 2, sql: "SELECT 2;" },
+      ]);
+    });
+  });
+
+  it("fails fast on missing or empty migration directories", async () => {
+    await withTempDir("qq-migrations-missing-", async (root) => {
+      expect(() => loadMigrations(join(root, "missing"))).toThrow(/迁移目录不存在.*pnpm build/);
+      const emptyDir = join(root, "empty");
+      await mkdir(emptyDir);
+      expect(() => loadMigrations(emptyDir)).toThrow(/迁移目录为空/);
+    });
+  });
+
+  it("fails fast on invalid filenames, duplicate versions and version gaps", async () => {
+    await withTempDir("qq-migrations-invalid-", async (root) => {
+      const badNameDir = join(root, "bad-name");
+      await mkdir(badNameDir);
+      await writeFile(join(badNameDir, "001_initial.sql"), "SELECT 1;");
+      expect(() => loadMigrations(badNameDir)).toThrow(/非法迁移文件名/);
+
+      const duplicateDir = join(root, "duplicate");
+      await mkdir(duplicateDir);
+      await writeFile(join(duplicateDir, "0001_first.sql"), "SELECT 1;");
+      await writeFile(join(duplicateDir, "0001_second.sql"), "SELECT 2;");
+      expect(() => loadMigrations(duplicateDir)).toThrow(/重复的迁移版本 1/);
+
+      const gapDir = join(root, "gap");
+      await mkdir(gapDir);
+      await writeFile(join(gapDir, "0001_first.sql"), "SELECT 1;");
+      await writeFile(join(gapDir, "0003_third.sql"), "SELECT 3;");
+      expect(() => loadMigrations(gapDir)).toThrow(/连续递增/);
+    });
   });
 });

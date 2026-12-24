@@ -2,6 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { SessionOwnership } from "../../src/conversation/ownership.js";
 import { buildLogger } from "../../src/observability/logger.js";
 import { PermissionBridge } from "../../src/opencode/permission-bridge.js";
 import { MessageSender } from "../../src/qq/sender.js";
@@ -40,14 +41,19 @@ async function setup(options: { timeoutMs?: number; startBroker?: boolean } = {}
   const onebot = new FakeOneBot();
   const logger = buildLogger(config, { env: { NODE_ENV: "test", LOG_LEVEL: "silent" } });
   const sender = new MessageSender(onebot, config.qq, logger);
-  const broker = new PermissionBridge({ config, store, agent, sender, logger });
-  if (options.startBroker !== false) broker.start();
+  const ownership = new SessionOwnership(store, agent, logger);
+  const broker = new PermissionBridge({ config, store, agent, sender, ownership, logger });
+  if (options.startBroker !== false) {
+    ownership.start();
+    broker.start();
+  }
   disposers.push(async () => {
     await broker.stop();
+    ownership.stop();
     store.close();
     logger.flush?.();
   });
-  return { config, store, agent, onebot, sender, broker };
+  return { config, store, agent, onebot, sender, broker, ownership };
 }
 
 async function seedSession(
@@ -402,6 +408,45 @@ describe("PermissionBridge", () => {
     expect(agent.permissionReplies[0]).toMatchObject({
       sessionId: "ses_child",
       requestId: "per_child",
+      decision: "once",
+    });
+  });
+
+  it("attributes nested child-session permissions through the ownership chain", async () => {
+    const { store, agent, onebot, broker } = await setup();
+    await seedSession(store);
+    agent.emit({
+      type: "session.updated",
+      sessionId: "ses_child",
+      data: { sessionID: "ses_child", parentID: "ses_1" },
+      receivedAt: Date.now(),
+    });
+    agent.emit({
+      type: "session.updated",
+      sessionId: "ses_grandchild",
+      data: { sessionID: "ses_grandchild", parentID: "ses_child" },
+      receivedAt: Date.now(),
+    });
+    agent.askPermission({
+      id: "per_grandchild",
+      sessionId: "ses_grandchild",
+      action: "shell",
+      resources: ["npm test"],
+      save: [],
+      message: null,
+      metadata: null,
+    });
+    await waitFor(
+      () => onebot.texts().some((text) => text.includes("需要审批")),
+      2000,
+      "nested child approval prompt",
+    );
+    const approval = firstPending(broker, "private:20000");
+    const result = await broker.resolve(approvalMessage(), approval.shortId, "once");
+    expect(result.ok).toBe(true);
+    expect(agent.permissionReplies[0]).toMatchObject({
+      sessionId: "ses_grandchild",
+      requestId: "per_grandchild",
       decision: "once",
     });
   });

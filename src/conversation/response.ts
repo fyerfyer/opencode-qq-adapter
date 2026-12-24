@@ -74,5 +74,3 @@ export function sumUsage(messages: AgentMessage[]): RunUsage | null {
   if (!hasCost && !hasTokens) return null;
   return { cost, tokens };
 }
-
-export { toPromptFiles } from "../media/inbound.js";

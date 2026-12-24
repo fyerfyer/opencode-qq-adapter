@@ -6,6 +6,7 @@ import {
   formatResolvedApproval,
 } from "../approval/format.js";
 import type { AppConfig } from "../config/schema.js";
+import type { SessionOwnership } from "../conversation/ownership.js";
 import type { ApprovalRecord } from "../domain/approval.js";
 import { chatFromKey } from "../domain/chat.js";
 import type { IncomingMessage } from "../domain/message.js";
@@ -14,6 +15,11 @@ import { AuditTrail } from "../observability/audit.js";
 import type { AgentEvent, AgentPort } from "../ports/agent.js";
 import type { StorePort } from "../ports/store.js";
 import type { MessageSender } from "../qq/sender.js";
+import {
+  parseApprovalDecision,
+  parsePermissionReply,
+  parsePermissionRequest,
+} from "./permission-parse.js";
 
 export type ApprovalFailureReason =
   | "not_found"
@@ -31,6 +37,7 @@ export interface PermissionBridgeOptions {
   store: StorePort;
   agent: AgentPort;
   sender: MessageSender;
+  ownership: SessionOwnership;
   audit?: AuditTrail;
   logger: Logger;
   now?: () => number;
@@ -47,19 +54,23 @@ export class PermissionBridge {
   readonly #store: StorePort;
   readonly #agent: AgentPort;
   readonly #sender: MessageSender;
+  readonly #ownership: SessionOwnership;
   readonly #audit: AuditTrail;
   readonly #logger: Logger;
   readonly #now: () => number;
   readonly #timers = new Map<string, NodeJS.Timeout>();
-  /** Child session -> parent session, learned from session.created events. */
-  readonly #sessionParents = new Map<string, string>();
   #unsubscribe: (() => void) | null = null;
 
   constructor(options: PermissionBridgeOptions) {
+    const ownership: unknown = options.ownership;
+    if (ownership === undefined || ownership === null) {
+      throw new Error("PermissionBridge requires a SessionOwnership instance");
+    }
     this.#config = options.config;
     this.#store = options.store;
     this.#agent = options.agent;
     this.#sender = options.sender;
+    this.#ownership = options.ownership;
     this.#audit = options.audit ?? new AuditTrail(options.store, options.logger);
     this.#logger = options.logger;
     this.#now = options.now ?? Date.now;
@@ -177,10 +188,8 @@ export class PermissionBridge {
   }
 
   #onAgentEvent(event: AgentEvent): void {
+    this.#ownership.observe(event);
     switch (event.type) {
-      case "session.created":
-        this.#rememberSession(event);
-        break;
       case "permission.asked":
         void this.#handleAsked(event).catch((error) => {
           this.#logger.error({ err: error }, "Failed to handle permission.asked event");
@@ -210,7 +219,7 @@ export class PermissionBridge {
     const existing = this.#store.approvals.getByPermission(request.sessionId, request.id);
     if (existing !== null) return;
 
-    const ownership = this.#resolveOwnership(request.sessionId);
+    const ownership = this.#ownership.resolve(request.sessionId);
     const conversation = ownership?.conversation ?? null;
     const activeRun =
       this.#store.runs.activeForSession(request.sessionId) ??
@@ -288,46 +297,12 @@ export class PermissionBridge {
     );
   }
 
-  #rememberSession(event: AgentEvent): void {
-    const data = asRecord(event.data);
-    const sessionId = stringField(data, "sessionID") ?? event.sessionId;
-    const parentId = stringField(data, "parentID");
-    if (sessionId !== null && parentId !== null && sessionId !== parentId) {
-      this.#sessionParents.set(sessionId, parentId);
-      if (this.#sessionParents.size > 2000) {
-        const oldest = this.#sessionParents.keys().next().value;
-        if (typeof oldest === "string") this.#sessionParents.delete(oldest);
-      }
-    }
-  }
-
-  #resolveOwnership(sessionId: string): {
-    conversation: NonNullable<ReturnType<StorePort["conversations"]["get"]>>;
-    rootSessionId: string;
-  } | null {
-    let current = sessionId;
-    const seen = new Set<string>();
-    for (let depth = 0; depth < 8; depth += 1) {
-      const conversation = this.#store.conversations.findBySession(current);
-      if (conversation !== null) return { conversation, rootSessionId: current };
-      const parent = this.#sessionParents.get(current);
-      if (parent === undefined || seen.has(parent)) return null;
-      seen.add(parent);
-      current = parent;
-    }
-    return null;
-  }
-
   #handleReplied(event: AgentEvent): void {
-    const data = asRecord(event.data);
-    const requestId = stringField(data, "requestID") ?? stringField(data, "id");
-    const sessionId = event.sessionId ?? stringField(data, "sessionID");
-    if (requestId === null || sessionId === null) return;
-    const approval = this.#store.approvals.getByPermission(sessionId, requestId);
+    const reply = parsePermissionReply(event);
+    if (reply === null) return;
+    const approval = this.#store.approvals.getByPermission(reply.sessionId, reply.requestId);
     if (approval === null || approval.status !== "pending") return;
-    const reply = stringField(data, "reply");
-    const decision: ApprovalDecision =
-      reply === "reject" ? "reject" : reply === "always" ? "always" : "once";
+    const { decision } = reply;
     this.#store.approvals.update(approval.id, {
       status: decision === "reject" ? "rejected" : "approved",
       decision,
@@ -656,56 +631,4 @@ export class PermissionBridge {
       this.#timers.delete(approvalId);
     }
   }
-}
-
-export function parseApprovalDecision(text: string): ApprovalDecision | null {
-  const normalized = text.trim().toLowerCase();
-  switch (normalized) {
-    case "1":
-    case "once":
-      return "once";
-    case "2":
-    case "always":
-      return "always";
-    case "3":
-    case "reject":
-      return "reject";
-    default:
-      return null;
-  }
-}
-
-function parsePermissionRequest(event: AgentEvent): AgentPermissionRequest | null {
-  const data = asRecord(event.data);
-  const id = stringField(data, "id") ?? stringField(data, "requestID");
-  const sessionId = event.sessionId ?? stringField(data, "sessionID");
-  const action = stringField(data, "action");
-  const resources = Array.isArray(data.resources)
-    ? data.resources.filter((item): item is string => typeof item === "string")
-    : [];
-  if (id === null || sessionId === null || action === null) return null;
-  return {
-    id,
-    sessionId,
-    action,
-    resources,
-    save: Array.isArray(data.save)
-      ? data.save.filter((item): item is string => typeof item === "string")
-      : [],
-    message: typeof data.message === "string" ? data.message : null,
-    metadata: isRecord(data.metadata) ? data.metadata : null,
-  };
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return isRecord(value) ? value : {};
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function stringField(record: Record<string, unknown>, key: string): string | null {
-  const value = record[key];
-  return typeof value === "string" ? value : null;
 }

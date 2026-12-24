@@ -1,48 +1,39 @@
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import semver from "semver";
-import { parseDocument, stringify as stringifyYaml } from "yaml";
-import { loadConfig, parseConfigSource } from "../config/loader.js";
+import { stringify as stringifyYaml } from "yaml";
+import { loadConfig } from "../config/loader.js";
 import {
   configHome as defaultConfigHome,
   defaultDataDir,
   parseEnvFile,
   resolveConfigPath,
 } from "../config/paths.js";
-import { type AdminPasswordAction, resolveAdminPassword } from "./admin-password.js";
-import { installQqCodeAgent, QQ_CODE_AGENT_ID } from "./agent.js";
 import {
   backupFile,
   ensureDirectory,
-  isNumericQq,
-  randomToken,
   readTextIfExists,
-  SetupError,
-  sanitizeProjectId,
   writePrivateFile,
   writePublicFile,
-} from "./files.js";
-import {
-  type CommandRunner,
-  defaultRunner,
-  detectComposeCommand,
-  isPortAvailable,
-  type NapCatDockerResult,
-  setupNapCatDocker,
-} from "./napcat-docker.js";
-import { type NapcatProbeResult, probeNapcatWebSocket } from "./napcat-probe.js";
+} from "../util/files.js";
+import { randomToken } from "../util/token.js";
+import { type AdminPasswordAction, resolveAdminPassword } from "./admin-password.js";
+import { installQqCodeAgent, QQ_CODE_AGENT_ID } from "./agent.js";
+import { SetupError } from "./errors.js";
+import { type CommandRunner, defaultRunner } from "./napcat-docker.js";
+import type { NapcatProbeResult } from "./napcat-probe.js";
+import { type NapCatMode, resolveNapcatMode } from "./napcat-step.js";
 import { defaultOpenCodeConfigDir, installOpenCodePlugin } from "./plugin.js";
 import { createPrompt, type Prompt } from "./prompt.js";
-
-export type NapCatMode = "docker" | "existing" | "skip";
-
-const DEFAULT_SERVER_PORT = 8787;
-const DEFAULT_ADMIN_URL = `http://127.0.0.1:${DEFAULT_SERVER_PORT}/admin`;
-
-export interface SetupProject {
-  id: string;
-  path: string;
-}
+import {
+  DEFAULT_ADMIN_URL,
+  generateConfigObject,
+  mergeConfigSource,
+  renderEnvFile,
+  type SetupProject,
+  validateConfigContent,
+} from "./template.js";
+import { isNumericQq, sanitizeProjectId } from "./validation.js";
 
 export interface SetupOptions {
   configPath?: string;
@@ -99,171 +90,6 @@ export interface SetupResult {
   pluginPath: string | null;
   bridgeConfigPath: string | null;
   warnings: string[];
-}
-
-/**
- * Generate a complete, safe default config rather than copying the example
- * file. The example intentionally contains placeholders (`10001`, `..`), which
- * are a poor first-run experience because unauthorized messages are ignored.
- */
-function envRef(name: string, fallback?: string): string {
-  // Keep this as a literal ${NAME} placeholder for the config loader.
-  // biome-ignore lint/style/useTemplate: string concatenation avoids treating the placeholder as interpolation
-  return "$" + "{" + name + (fallback === undefined ? "" : `:-${fallback}`) + "}";
-}
-
-export function generateConfigObject(options: {
-  ownerQq: string;
-  projects: SetupProject[];
-  dataDir: string;
-  defaultAgent?: string | null;
-}): Record<string, unknown> {
-  const projectPaths = [...new Set(options.projects.map((project) => resolve(project.path)))];
-  const allowedRoots = [...new Set([...projectPaths, resolve(options.dataDir)])];
-  const projects: Record<string, unknown> = Object.fromEntries(
-    options.projects.map((project) => [
-      project.id,
-      {
-        path: resolve(project.path),
-        description: project.id,
-        agent: null,
-        model: null,
-      },
-    ]),
-  );
-  return {
-    version: 2,
-    server: {
-      host: "127.0.0.1",
-      port: DEFAULT_SERVER_PORT,
-      health_path: "/health",
-      internal_token: envRef("QQ_BRIDGE_INTERNAL_TOKEN"),
-    },
-    onebot: {
-      url: envRef("NAPCAT_WS_URL", "ws://127.0.0.1:3001"),
-      access_token: envRef("NAPCAT_ACCESS_TOKEN", ""),
-      action_timeout_ms: 15000,
-      upload_timeout_ms: 600000,
-      login_probe_ms: 60000,
-      dedupe_ttl_ms: 600000,
-      reconnect: { enabled: true, attempts: 1000000, delay_ms: 3000 },
-    },
-    opencode: {
-      service: {
-        mode: "external",
-        base_url: null,
-        version: ">=2.0.0 <3.0.0",
-        command: ["opencode", "serve", "--service"],
-        manage_lifecycle: false,
-      },
-      default_agent: options.defaultAgent ?? null,
-      default_model: null,
-      max_concurrent_runs: 2,
-      prompt_timeout_ms: 1800000,
-      permission_timeout_ms: 120000,
-      event_reconnect_ms: 2000,
-      event_reconnect_max_ms: 30000,
-      health_cache_ms: 5000,
-    },
-    security: {
-      allowed_roots: allowedRoots,
-      require_mention_in_group: true,
-      max_prompt_chars: 8000,
-      max_images_per_message: 4,
-      max_image_bytes: 10485760,
-      max_outbound_image_bytes: 20971520,
-      max_outbound_file_bytes: 52428800,
-      max_queued_prompts: 3,
-      rate_limit: { runs_per_hour: 30 },
-      budgets: {
-        daily_cost_usd_per_user: 5,
-        daily_tokens_per_user: 2000000,
-        daily_cost_usd_per_project: 20,
-      },
-    },
-    default_project: options.projects[0]?.id ?? null,
-    chat: {
-      enabled: true,
-      path: join(options.dataDir, "chat"),
-      agent: null,
-      model: null,
-    },
-    users: {
-      [options.ownerQq]: {
-        role: "owner",
-        projects: ["*"],
-        limits: { runs_per_hour: null },
-      },
-    },
-    projects,
-    plugins: {},
-    notifications: {
-      owner_alerts: {
-        enabled: true,
-        on_startup: false,
-        on_run_failure: true,
-        on_budget_exceeded: true,
-      },
-    },
-    admin: {
-      enabled: true,
-      allow_remote: false,
-      trust_proxy: false,
-      session_hours: 12,
-      login_attempts: 5,
-    },
-    logging: {
-      level: "info",
-      audit_retention_days: 90,
-      store_prompt_content: false,
-      redact: ["NAPCAT_ACCESS_TOKEN", "QQ_BRIDGE_INTERNAL_TOKEN", "OPENCODE_SERVER_PASSWORD"],
-    },
-    features: { images: true, files: true, metrics: false },
-    qq: {
-      max_message_chars: 1800,
-      max_reply_images: 2,
-      strip_markdown: true,
-      reply_to_message: true,
-      mention_sender_in_group: true,
-      progress_ack: false,
-      progress_delay_ms: 3000,
-      progress_interval_ms: 30000,
-    },
-    storage: {
-      database_path: join(options.dataDir, "opencode-qq.db"),
-      inbox_dir: join(options.dataDir, "inbox"),
-      plugins_dir: join(options.dataDir, "plugins"),
-      inbox_ttl_hours: 24,
-    },
-  };
-}
-
-export function renderEnvFile(options: {
-  wsUrl: string;
-  accessToken: string;
-  bridgeToken: string;
-  adminPassword?: string | null;
-}): string {
-  return [
-    "# Generated by `opencode-qq setup`. Keep this file mode 0600.",
-    `NAPCAT_WS_URL=${envValue(options.wsUrl)}`,
-    `NAPCAT_ACCESS_TOKEN=${envValue(options.accessToken)}`,
-    `QQ_BRIDGE_INTERNAL_TOKEN=${envValue(options.bridgeToken)}`,
-    ...(options.adminPassword
-      ? [`OPENCODE_QQ_ADMIN_PASSWORD=${envValue(options.adminPassword)}`]
-      : []),
-    "",
-  ].join("\n");
-}
-
-function envValue(value: string): string {
-  if (/^[A-Za-z0-9_./:@%+,\-?&=]*$/.test(value)) return value;
-  if (!value.includes("'")) return `'${value}'`;
-  if (!value.includes('"')) return `"${value}"`;
-  throw new SetupError(
-    "invalid",
-    "A setup value contains both quote types and cannot be written safely to .env.",
-  );
 }
 
 export async function runSetup(options: SetupOptions = {}): Promise<SetupResult> {
@@ -451,7 +277,7 @@ export async function runSetup(options: SetupOptions = {}): Promise<SetupResult>
     if (options.skipPlugin !== true) {
       try {
         const installed = installOpenCodePlugin({
-          openCodeConfigDir: defaultOpenCodeConfigDir(defaultConfigHome(env)),
+          openCodeConfigDir: defaultOpenCodeConfigDir(defaultConfigHome(env), env),
           bridgeUrl: "http://127.0.0.1:8787",
           token: effectiveBridgeToken,
           force,
@@ -641,7 +467,7 @@ export async function resolveAgent(
   env: NodeJS.ProcessEnv,
   output: (line: string) => void,
 ): Promise<ResolvedAgent> {
-  const openCodeConfigDir = defaultOpenCodeConfigDir(defaultConfigHome(env));
+  const openCodeConfigDir = defaultOpenCodeConfigDir(defaultConfigHome(env), env);
   let choice = options.agent;
 
   if (choice === undefined) {
@@ -684,234 +510,6 @@ export async function resolveAgent(
     );
   }
   return { id, path: null, warnings: [] };
-}
-
-function mergeConfigSource(existing: string, generated: Record<string, unknown>): string {
-  const document = parseDocument(existing);
-  if (document.errors.length > 0) {
-    throw new SetupError(
-      "invalid",
-      `Existing configuration is not valid YAML: ${document.errors.map((error) => error.message).join("; ")}`,
-    );
-  }
-  const current = document.toJS() as Record<string, unknown>;
-  mergeConfigValue(document, current, generated, []);
-  return document.toString();
-}
-
-function mergeConfigValue(
-  document: ReturnType<typeof parseDocument>,
-  current: Record<string, unknown>,
-  generated: Record<string, unknown>,
-  path: string[],
-): void {
-  for (const [key, value] of Object.entries(generated)) {
-    const next = [...path, key];
-    if (key === "allowed_roots" && Array.isArray(value)) {
-      const existing = current[key];
-      const roots = Array.isArray(existing) ? existing : [];
-      document.setIn(next, [...new Set([...roots, ...value])]);
-      continue;
-    }
-    const existing = current[key];
-    if (isRecord(value) && isRecord(existing)) {
-      mergeConfigValue(document, existing, value, next);
-      continue;
-    }
-    document.setIn(next, value);
-  }
-}
-
-async function validateConfigContent(
-  content: string,
-  configPath: string,
-  env: NodeJS.ProcessEnv,
-): Promise<string[]> {
-  try {
-    const loaded = await parseConfigSource(content, configPath, { checkPaths: true, env });
-    return loaded.warnings;
-  } catch (error) {
-    throw new SetupError(
-      "invalid",
-      `Generated configuration failed validation: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    );
-  }
-}
-
-async function resolveNapcatMode(
-  prompt: Prompt | null,
-  options: SetupOptions,
-  dataDir: string,
-  configPath: string,
-  output: (line: string) => void,
-  force: boolean,
-  existingAccessToken: string,
-  existingWsUrl: string,
-): Promise<{
-  mode: NapCatMode;
-  accessToken: string;
-  wsUrl: string;
-  started: boolean;
-  webuiUrl: string | null;
-  webuiToken: string | null;
-  warnings: string[];
-}> {
-  const warnings: string[] = [];
-  const wsPort = options.wsPort ?? 3001;
-  const webuiPort = options.webuiPort ?? 6099;
-  let mode = options.napcat;
-  let dockerAvailable = false;
-  if (mode === undefined) {
-    try {
-      await detectComposeCommand(options.runner ?? defaultRunner);
-      dockerAvailable = true;
-    } catch {
-      dockerAvailable = false;
-    }
-    if (prompt !== null) {
-      const existingDetected = existingWsUrl.length > 0 || existingAccessToken.length > 0;
-      const choices: Array<{ value: NapCatMode; label: string }> = [];
-      if (existingDetected) {
-        choices.push({
-          value: "existing",
-          label: "Use the existing NapCat (detected from .env)",
-        });
-        if (dockerAvailable) {
-          choices.push({
-            value: "docker",
-            label: "Start a new NapCat Docker container (may replace the current one)",
-          });
-        } else {
-          output("      Docker Compose is not available; skipping the Docker option.");
-        }
-      } else {
-        if (dockerAvailable) {
-          choices.push({
-            value: "docker",
-            label: "Start a new NapCat Docker container (recommended)",
-          });
-        } else {
-          output("      Docker Compose is not available; skipping the Docker option.");
-        }
-        choices.push({ value: "existing", label: "Use an existing NapCat" });
-      }
-      choices.push({ value: "skip", label: "Skip for now and configure manually" });
-      mode = await prompt.select("NapCat setup:", choices, 0);
-    } else {
-      mode = "skip";
-    }
-  }
-
-  if (mode === "docker") {
-    const accessToken = options.napcatToken ?? randomToken(24);
-    try {
-      const result: NapCatDockerResult = await setupNapCatDocker({
-        configDir: dirname(configPath),
-        dataDir,
-        accessToken,
-        wsPort,
-        webuiPort,
-        force,
-        runner: options.runner,
-        sleep: options.sleep,
-        portAvailable: options.portAvailable ?? isPortAvailable,
-        onProgress: (line) => output(`      ${line}`),
-      });
-      return {
-        mode,
-        accessToken,
-        wsUrl: result.wsUrl,
-        started: result.started,
-        webuiUrl: result.webuiUrl,
-        webuiToken: result.webuiToken,
-        warnings: [...warnings, ...result.warnings],
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      warnings.push(`NapCat Docker setup failed: ${message}`);
-      warnings.push(
-        "The bridge config will still be written. Fix Docker/ports and rerun setup, or use the existing NapCat mode.",
-      );
-      return {
-        mode,
-        accessToken,
-        wsUrl: `ws://127.0.0.1:${wsPort}`,
-        started: false,
-        webuiUrl: null,
-        webuiToken: null,
-        warnings,
-      };
-    }
-  }
-
-  if (mode === "existing") {
-    let wsUrl =
-      options.napcatUrl ?? (existingWsUrl.length > 0 ? existingWsUrl : `ws://127.0.0.1:${wsPort}`);
-    let accessToken = options.napcatToken ?? existingAccessToken;
-    if (prompt !== null) {
-      for (;;) {
-        wsUrl = await prompt.ask("NapCat WebSocket URL", wsUrl);
-        const hint =
-          accessToken.length > 0
-            ? "leave empty to keep the current token"
-            : "leave empty if not set";
-        const entered = (await prompt.password(`NapCat access token (${hint})`)).trim();
-        if (entered.length > 0) accessToken = entered;
-        if (accessToken.length === 0) {
-          warnings.push("NapCat access token is empty; only use this for loopback testing.");
-          break;
-        }
-        const check = await (options.probeNapcat ?? probeNapcatWebSocket)(wsUrl, accessToken);
-        if (check.ok) {
-          output("      Connection and access token verified.");
-          break;
-        }
-        const message = check.error ?? "unknown error";
-        warnings.push(`NapCat WebSocket check failed: ${message}`);
-        output(`      Warning: ${message}`);
-        const retryable = check.code === "token_rejected" || check.code === "invalid_url";
-        if (!retryable) {
-          output(
-            "      Setup will continue; verify the connection after NapCat is running and logged in.",
-          );
-          break;
-        }
-        const retry = await prompt.confirm("Retry NapCat URL and access token?", true);
-        if (!retry) break;
-      }
-    } else if (accessToken.length === 0) {
-      warnings.push("NapCat access token is empty; only use this for loopback testing.");
-    } else if (options.probeNapcat !== undefined) {
-      const check = await options.probeNapcat(wsUrl, accessToken);
-      if (!check.ok) {
-        warnings.push(`NapCat WebSocket check failed: ${check.error ?? "unknown error"}`);
-      }
-    }
-    return {
-      mode,
-      accessToken,
-      wsUrl,
-      started: false,
-      webuiUrl: null,
-      webuiToken: null,
-      warnings,
-    };
-  }
-
-  const accessToken = options.napcatToken ?? randomToken(24);
-  warnings.push(
-    "NapCat was not started. Configure its WebSocket server with the token shown below.",
-  );
-  return {
-    mode: "skip",
-    accessToken,
-    wsUrl: options.napcatUrl ?? `ws://127.0.0.1:${wsPort}`,
-    started: false,
-    webuiUrl: null,
-    webuiToken: null,
-    warnings,
-  };
 }
 
 async function checkSqliteBinding(): Promise<string | null> {
@@ -1007,8 +605,4 @@ export function formatSetupSummary(result: SetupResult): string[] {
   }
   if (result.webuiUrl !== null) lines.push(`NapCat UI:   ${result.webuiUrl}`);
   return lines;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }

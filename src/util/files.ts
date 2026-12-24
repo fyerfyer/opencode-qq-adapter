@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -8,16 +7,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname } from "node:path";
-
-export class SetupError extends Error {
-  readonly code: "exists" | "invalid" | "write" | "docker" | "port" | "cancelled" | "unsupported";
-
-  constructor(code: SetupError["code"], message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = "SetupError";
-    this.code = code;
-  }
-}
 
 export function ensureDirectory(path: string, mode = 0o700): void {
   // Let mkdir apply the mode only to newly created directories. Chmod-ing an
@@ -65,21 +54,4 @@ export function readJsonIfExists<T>(path: string): T | null {
   } catch {
     return null;
   }
-}
-
-export function randomToken(bytes = 24): string {
-  return randomBytes(bytes).toString("base64url");
-}
-
-export function sanitizeProjectId(value: string): string {
-  const normalized = value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return normalized.length > 0 ? normalized : "main";
-}
-
-export function isNumericQq(value: string): boolean {
-  return /^\d{5,12}$/.test(value.trim());
 }

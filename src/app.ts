@@ -33,6 +33,7 @@ import { MessageSender } from "./qq/sender.js";
 import { CORE_COMMAND_NAMES } from "./router/commands.js";
 import { MessageRouter } from "./router/router.js";
 import { SqliteStore } from "./store/sqlite.js";
+import { MaintenanceBusyError } from "./util/errors.js";
 import { VERSION } from "./version.js";
 
 export interface AppDependencies {
@@ -52,6 +53,8 @@ export interface AppDependencies {
   adminPassword?: string;
   /** Override the OpenCode agent prompt directory (tests). */
   promptRoot?: string;
+  /** Override the OpenCode config root used by MCP/Skills management (tests). */
+  openCodeConfigDir?: string;
 }
 
 export class App {
@@ -65,6 +68,7 @@ export class App {
   readonly policy: PolicyEngine;
   readonly audit: AuditTrail;
   readonly quota: QuotaService;
+  readonly sender: MessageSender;
   readonly plugins: PluginHost;
   readonly ownership: SessionOwnership;
   readonly media: InboundMediaService;
@@ -100,6 +104,11 @@ export class App {
       cache: this.quoteCache,
       logger: this.logger,
     });
+    this.policy = new PolicyEngine(config);
+    this.audit = new AuditTrail(this.store, this.logger);
+    this.quota = new QuotaService({ config, store: this.store });
+    let conversationsRef: ConversationManager | null = null;
+    let notifierRef: OwnerNotifier | null = null;
     const sender =
       dependencies.sender ??
       new MessageSender(this.onebot, config.qq, this.logger, {
@@ -111,11 +120,30 @@ export class App {
             senderName: "Bot",
           });
         },
+        onFailure: ({ chatKey, attempts, error }) => {
+          const message = error instanceof Error ? error.message : String(error);
+          this.audit.record({
+            ts: Date.now(),
+            actorQq: null,
+            chatKey,
+            projectId: null,
+            action: "outbound.failed",
+            detail: { chatKey, attempts, error: message.slice(0, 500) },
+          });
+          if (notifierRef !== null) {
+            void notifierRef.notify(
+              [
+                "⚠️ QQ 消息发送失败",
+                `会话：${chatKey}`,
+                `尝试次数：${attempts}`,
+                `错误：${message.slice(0, 500)}`,
+              ].join("\n"),
+              { key: `outbound-failed:${chatKey}`, ttlMs: 10 * 60 * 1000 },
+            );
+          }
+        },
       });
-    this.policy = new PolicyEngine(config);
-    this.audit = new AuditTrail(this.store, this.logger);
-    this.quota = new QuotaService({ config, store: this.store });
-    let conversationsRef: ConversationManager | null = null;
+    this.sender = sender;
     this.plugins =
       dependencies.plugins ??
       new PluginHost({
@@ -186,6 +214,7 @@ export class App {
       new InboundMediaService({ config, onebot: this.onebot, logger: this.logger });
     this.notifier =
       dependencies.notifier ?? new OwnerNotifier({ config, sender, logger: this.logger });
+    notifierRef = this.notifier;
     this.conversations = new ConversationManager(
       config,
       this.store,
@@ -207,6 +236,7 @@ export class App {
       store: this.store,
       agent: this.agent,
       sender,
+      ownership: this.ownership,
       audit: this.audit,
       logger: this.logger,
     });
@@ -267,6 +297,9 @@ export class App {
           ? { initialPassword: initialAdminPassword }
           : {}),
         ...(dependencies.promptRoot !== undefined ? { promptRoot: dependencies.promptRoot } : {}),
+        ...(dependencies.openCodeConfigDir !== undefined
+          ? { openCodeConfigDir: dependencies.openCodeConfigDir }
+          : {}),
       });
     this.http = new InternalHttpServer(config, this.health, this.logger, {
       pluginMedia: this.pluginMedia,
@@ -341,12 +374,12 @@ export class App {
     if (this.#pluginMaintenanceDepth > 0) return task();
     const pendingTasks = this.plugins.pendingTasks();
     if (pendingTasks > 0) {
-      throw new Error(`还有 ${pendingTasks} 个插件任务正在执行，暂时不能重载插件。`);
+      throw new MaintenanceBusyError(`还有 ${pendingTasks} 个插件任务正在执行，暂时不能重载插件。`);
     }
 
     const gate = this.conversations.beginMaintenance();
     if (!gate.ok) {
-      throw new Error(gate.reason ?? "还有任务正在运行或排队，暂时不能重载插件。");
+      throw new MaintenanceBusyError(gate.reason ?? "还有任务正在运行或排队，暂时不能重载插件。");
     }
 
     this.plugins.setMaintenance(true);
@@ -357,7 +390,7 @@ export class App {
       // are rejected, and anything that slipped in must drain first.
       const lateTasks = this.plugins.pendingTasks();
       if (lateTasks > 0) {
-        throw new Error(`还有 ${lateTasks} 个插件任务正在执行，暂时不能重载插件。`);
+        throw new MaintenanceBusyError(`还有 ${lateTasks} 个插件任务正在执行，暂时不能重载插件。`);
       }
       return await task();
     } finally {
@@ -483,6 +516,9 @@ export class App {
     });
     await this.plugins.stop().catch((error) => {
       this.logger.warn({ err: error }, "Plugin host shutdown failed");
+    });
+    await this.sender.stop().catch((error) => {
+      this.logger.warn({ err: error }, "Outbound queue shutdown failed");
     });
     await this.onebot.stop().catch((error) => {
       this.logger.warn({ err: error }, "OneBot shutdown failed");

@@ -10,7 +10,7 @@ import {
   readJsonIfExists,
   writePrivateFile,
   writePublicFile,
-} from "./files.js";
+} from "../util/files.js";
 
 const execFileAsync = promisify(execFile);
 

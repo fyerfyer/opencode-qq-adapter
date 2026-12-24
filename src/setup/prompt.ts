@@ -6,7 +6,7 @@ import {
   isCancel,
   text,
 } from "@clack/prompts";
-import { SetupError } from "./files.js";
+import { SetupError } from "./errors.js";
 
 export interface Prompt {
   ask(question: string, defaultValue?: string): Promise<string>;

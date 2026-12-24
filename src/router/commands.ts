@@ -1,6 +1,6 @@
 import { isChatProjectId } from "../chat/project.js";
 import type { AuditRecord } from "../domain/audit.js";
-import { parseApprovalDecision } from "../opencode/permission-bridge.js";
+import { parseApprovalDecision } from "../opencode/permission-parse.js";
 import { formatDiff, formatProjects, formatStatus, HELP_TEXT } from "./format.js";
 import { type ModelSource, resolveEffectiveModel } from "./model.js";
 import type { CommandHandler, RouterDeps } from "./types.js";

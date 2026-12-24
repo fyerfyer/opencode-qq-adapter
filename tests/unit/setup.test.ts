@@ -9,7 +9,7 @@ import { ADMIN_USERNAME } from "../../src/admin/auth.js";
 import { hashPassword, verifyPassword } from "../../src/admin/password.js";
 import { loadConfig } from "../../src/config/loader.js";
 import { parseEnvFile } from "../../src/config/paths.js";
-import type { SetupError } from "../../src/setup/files.js";
+import type { SetupError } from "../../src/setup/errors.js";
 import { probeNapcatWebSocket } from "../../src/setup/napcat-probe.js";
 import { installOpenCodePlugin } from "../../src/setup/plugin.js";
 import type { Prompt } from "../../src/setup/prompt.js";

@@ -1,4 +1,8 @@
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+
+export function randomToken(bytes = 24): string {
+  return randomBytes(bytes).toString("base64url");
+}
 
 /** Constant-time comparison for short tokens. An empty expected token disables auth. */
 export function tokenMatches(expected: string, actual: string | null): boolean {

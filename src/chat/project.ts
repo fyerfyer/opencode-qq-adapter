@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import type { AppConfig } from "../config/schema.js";
-import { ensureDirectory } from "../setup/files.js";
+import { ensureDirectory } from "../util/files.js";
 
 /** Reserved internal project id for project-less Q&A. */
 export const CHAT_PROJECT_ID = "@chat";

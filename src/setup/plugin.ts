@@ -1,5 +1,5 @@
 import { chmodSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   backupFile,
@@ -7,7 +7,7 @@ import {
   readTextIfExists,
   writePrivateFile,
   writePublicFile,
-} from "./files.js";
+} from "../util/files.js";
 
 export interface PluginInstallOptions {
   openCodeConfigDir: string;
@@ -70,6 +70,11 @@ export function defaultPluginSource(): string {
   return fileURLToPath(new URL("../../plugin/opencode-qq-plugin.ts", import.meta.url));
 }
 
-export function defaultOpenCodeConfigDir(configHome: string): string {
+export function defaultOpenCodeConfigDir(
+  configHome: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const configured = env.OPENCODE_CONFIG_DIR?.trim();
+  if (configured && configured.length > 0) return resolve(configured);
   return join(configHome, "opencode");
 }

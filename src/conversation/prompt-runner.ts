@@ -1,7 +1,7 @@
 import type { Logger } from "pino";
 import type { IncomingMessage } from "../domain/message.js";
+import { toPromptFiles } from "../media/inbound.js";
 import type { AgentPort, AgentPromptReceipt } from "../ports/agent.js";
-import { toPromptFiles } from "./response.js";
 import { type ActiveRun, RunStoppedError } from "./types.js";
 
 /** Send one prompt and wait for its session to become idle. */

@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { backupFile, ensureDirectory, readTextIfExists, writePublicFile } from "./files.js";
+import { backupFile, ensureDirectory, readTextIfExists, writePublicFile } from "../util/files.js";
 
 export const QQ_CODE_AGENT_ID = "qq-code";
 

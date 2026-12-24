@@ -1,6 +1,6 @@
 import { ADMIN_USERNAME } from "../admin/auth.js";
 import { generatePassword, hashPassword } from "../admin/password.js";
-import { SetupError } from "./files.js";
+import { SetupError } from "./errors.js";
 import type { Prompt } from "./prompt.js";
 
 export type AdminPasswordAction = "generated" | "provided" | "updated" | "unchanged";
