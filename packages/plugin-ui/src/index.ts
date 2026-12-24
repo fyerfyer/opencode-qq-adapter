@@ -176,10 +176,7 @@ export class PluginUiApi {
     return this.#bridge.request("api.request", request, request.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   }
 
-  async get<T = unknown>(
-    path: string,
-    query?: PluginUiApiRequest["query"],
-  ): Promise<T> {
+  async get<T = unknown>(path: string, query?: PluginUiApiRequest["query"]): Promise<T> {
     return unwrap<T>(await this.request({ method: "GET", path, ...(query ? { query } : {}) }));
   }
 
@@ -365,10 +362,7 @@ export async function connectPluginUi(
     };
 
     window.addEventListener("message", onMessage);
-    window.parent.postMessage(
-      { type: "opencode-qq-ui:ready", protocol: PROTOCOL, nonce },
-      "*",
-    );
+    window.parent.postMessage({ type: "opencode-qq-ui:ready", protocol: PROTOCOL, nonce }, "*");
   });
 }
 
@@ -432,7 +426,9 @@ function toPluginError(value: unknown): Error {
 }
 
 function requestId(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return (
+    globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -441,9 +437,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isTheme(value: unknown): value is PluginUiTheme {
   return (
-    isRecord(value) &&
-    (value.mode === "light" || value.mode === "dark") &&
-    isRecord(value.tokens)
+    isRecord(value) && (value.mode === "light" || value.mode === "dark") && isRecord(value.tokens)
   );
 }
 

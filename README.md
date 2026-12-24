@@ -334,10 +334,12 @@ pnpm test:e2e            # Playwright E2E
 
 ```text
 src/                    bridge：OneBot、router、conversation、policy、store、admin、plugins
-packages/plugin-sdk/    Runtime Plugin 契约
+packages/plugin-sdk/    Runtime Plugin 契约（API v3 + manifest 校验）
+packages/plugin-manager/ 插件控制面（安装/更新/回滚/卸载/UI token；无 marketplace）
 packages/plugin-ui/     插件 iframe 浏览器 bridge
-packages/memory/        可复用记忆基础设施 Library
-packages/roleplay/      可选 Roleplay Runtime Plugin
+packages/memory/        独立记忆 Library（transcript/document/retrieval/orchestration）
+packages/judge/         独立 Judge Library（boolean/choice/score、并发/熔断/缓存）
+packages/roleplay/      可选 Roleplay Runtime Plugin（消费 memory/judge）
 packages/webui/         本机管理前端
 examples/               Runtime Plugin 示例
 plugin/                 OpenCode 插件（qq_send_image / qq_send_file）

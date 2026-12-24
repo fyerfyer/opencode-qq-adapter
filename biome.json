@@ -8,6 +8,8 @@
       "plugin/**/*.ts",
       "packages/plugin-sdk/**/*.json",
       "examples/**/*.{ts,json}",
+      "packages/*/src/**/*.{ts,tsx}",
+      "packages/roleplay/ui-src/**/*.{ts,tsx}",
       "packages/webui/src/**/*.{ts,tsx}",
       "packages/webui/*.ts",
       "*.json",
