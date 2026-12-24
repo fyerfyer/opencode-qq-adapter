@@ -1,0 +1,58 @@
+{
+  "name": "@opencode-qq/automation",
+  "version": "0.1.0",
+  "description": "Scheduled RSS/BestBlogs digest plugin for opencode-qq-adapter",
+  "type": "module",
+  "license": "MIT",
+  "private": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "dist/",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "opencodeQq": {
+    "id": "automation",
+    "name": "Automation",
+    "version": "0.1.0",
+    "apiVersion": 3,
+    "description": "Scheduled RSS/BestBlogs digest delivered to the owner private chat",
+    "capabilities": [
+      "messages",
+      "agent",
+      "admin",
+      "commands"
+    ],
+    "engines": {
+      "opencodeQq": ">=0.2.0 <0.3.0"
+    },
+    "entry": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepack": "pnpm build"
+  },
+  "dependencies": {
+    "@opencode-qq/judge": "workspace:^",
+    "@opencode-qq/plugin-sdk": "workspace:^",
+    "better-sqlite3": "^12.4.1",
+    "croner": "^9.1.0",
+    "feedsmith": "^3.1.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^22.18.12",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=22.11"
+  }
+}
