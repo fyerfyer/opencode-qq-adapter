@@ -18,7 +18,7 @@ OpenCode V2 service
 项目目录 / shell / git / 权限
 ```
 
-`src/` 是 bridge 本体；`packages/` 下是可选的 SDK、Roleplay 和 UI 组件；`plugin/` 是 OpenCode 侧的小插件，用来把图片/文件发回 QQ。
+`src/` 是 bridge 本体；`packages/` 下是可选的 SDK、Roleplay、Automation 和 UI 组件；`plugin/` 是 OpenCode 侧的小插件，用来把图片/文件发回 QQ。
 
 ## 功能
 
@@ -29,12 +29,14 @@ OpenCode V2 service
 - 入站图片：QQ 发图，agent 能看图。
 - 出站图片/文件：agent 调用 `qq_send_image` / `qq_send_file` 把目标目录内媒体发回 QQ。
 - 目录 KeyedMutex：同一目标目录跨 QQ 会话串行执行；进程退出自然释放，不持久化。
-- 群聊零配置：任何已授权 QQ 在私聊或群里都按同一套权限使用；群内默认每人独立会话，@bot 可全局配置。
-- 每日预算/限流、owner 告警。
+- 群聊零配置：任何已授权 QQ 在私聊或群里都按同一套权限使用；群内默认每人独立会话，@bot 可全局配置；可选 `groups` 白名单与 `triggers` 声明式 @/引用/关键词触发（大小写不敏感包含匹配，冷却、小时配额；WebUI 设置 → 触发规则可添加/删除关键词与开关）。
+- 每日预算/限流、owner 告警；出站消息按 chat 串行排队并有界重试（OutboundQueue）。
 - SQLite 持久化会话、RunQueue、审批、用量和审计；重启对账不重放。
-- 本机 WebUI：登录、状态、成员/项目、Agents、插件、审计、用量、YAML 编辑。
-- Runtime Plugin SDK：命令、hooks、独立数据目录、文本/图片/文件发送。
+- 本机 WebUI：登录、状态、成员/项目、Agents、插件、审计/用量筛选分页与趋势、YAML 高级编辑、触发规则管理、OpenCode MCP/Skills 资源管理。
+- Runtime Plugin SDK：命令、hooks、独立数据目录、文本/图片/文件发送、`ownerQqs`/trigger 元数据。
 - 可选 Roleplay 插件：Character Card V2/V3、世界书、表情包、Markdown 记忆和分段延迟回复。
+- 可选 Automation 插件：cron/every/at 定时拉取 RSS/Atom/RDF/JSON Feed 与 BestBlogs RSS（`feedsmith` 解析），过滤/去重/摘要后仅推送 owner 私聊；`at` 需带显式时区偏移。
+- systemd user service 安装器：`opencode-qq service install/status/logs/doctor/restart/rebuild`。
 
 ## 前置条件
 
@@ -73,7 +75,7 @@ opencode-qq setup
 - 写入 `~/.config/opencode-qq/.env`（权限 `0600`）；
 - 生成 NapCat access token 和 bridge internal token；
 - 安装 OpenCode 侧的 `qq_send_image` / `qq_send_file` 插件；
-- 写入 `~/.config/opencode/qq-bridge.json`；
+- 写入 `~/.config/opencode/qq-bridge.json`（设置 `OPENCODE_CONFIG_DIR` 时写入该独立配置根）；
 - 可选地生成并启动隔离的 NapCat Docker 容器；
 - 校验生成的配置。
 
@@ -231,8 +233,10 @@ opencode-qq admin reset-password --config ~/.config/opencode-qq/config.yaml
 | `opencode.max_concurrent_runs` | 跨聊天全局并发 run 上限（默认 2） |
 | `security.allowed_roots` | 项目/插件目录允许的根目录；为空表示不额外限制 |
 | `security.max_prompt_chars` | 用户原始文本上限 |
-| `security.require_mention_in_group` | 群聊是否必须 @bot |
+| `security.require_mention_in_group` | 未配置 `triggers` 时群聊是否必须 @bot/引用 bot |
 | `users.<qq>.role` | `owner` / `admin` / `member` |
+| `groups.<群号>` | 可选群白名单与 `allowed_users`；配置后仅列出的群/成员可用 |
+| `triggers.group` / `triggers.private` | 可选 `mention`/`reply_to_bot`/`keywords`/`cooldown_ms`/`max_per_hour` |
 | `users.<qq>.projects` | 可访问项目，`*` 表示全部可见项目 |
 | `projects.<id>.path` | 项目绝对路径 |
 | `projects.<id>.agent` / `model` | 项目级 Agent/model 覆盖 |
@@ -241,6 +245,7 @@ opencode-qq admin reset-password --config ~/.config/opencode-qq/config.yaml
 | `storage.database_path` | SQLite 路径 |
 | `storage.plugins_dir` | 插件代码/数据根目录 |
 | `qq.progress_ack` | 是否发送“正在处理”占位消息 |
+| `qq.outbound_max_attempts` / `outbound_retry_delay_ms` | 出站消息总尝试次数（默认 3）与重试间隔（默认 500ms） |
 
 密钥放在同目录 `.env` 中，不要写进 YAML。配置变更可以发送 `!reload` 或向 bridge 发送 SIGHUP；不能热加载的字段会在日志中提示需要重启。
 
@@ -285,6 +290,13 @@ opencode-qq-roleplay doctor --config ~/.config/opencode-qq/config.yaml
 
 Roleplay 的 setup/doctor 由它自己的 CLI 负责；core `opencode-qq setup` / `doctor` 只处理通用 bridge 配置。包内 `examples/` 还包含 DeepSeek 娘 / 蓝色大肥鱼示例角色卡。
 
+### Automation
+
+`@opencode-qq/automation` 是可选 Runtime Plugin：声明式定时 job 拉取 RSS/Atom 或 BestBlogs，按关键词/分类/分数（可选 judge）过滤、去重、生成摘要，并仅推送到显式配置的 owner 私聊。状态、ETag/Last-Modified 与已见条目持久化在插件 SQLite；首拉只记游标，失败指数退避，静默时段跳过执行。
+
+- 文档：[`packages/automation/README.md`](https://github.com/fyerfyer/opencode-qq-adapter/blob/main/packages/automation/README.md)
+- 配置示例见该 README；owner 必须与 `config.yaml` 中 `role: owner` 的 QQ 一致。
+
 ### OpenCode Plugin
 
 `plugin/` 下的 OpenCode 插件提供 `qq_send_image` / `qq_send_file`。`opencode-qq setup` 默认会自动安装；手动安装和 V1 兼容说明见 [`plugin/README.md`](https://github.com/fyerfyer/opencode-qq-adapter/blob/main/plugin/README.md)。
@@ -298,10 +310,20 @@ Roleplay 的 setup/doctor 由它自己的 CLI 负责；core `opencode-qq setup` 
 - bridge 仅保留最小授权：用户是否允许、角色、可访问项目和预算/限流。
 - 每日 cost/token 预算和每小时请求数在 bridge 层限制；最终安全边界由 OpenCode 配置执行。
 - 插件可以发送的图片/文件必须位于目标目录或自己的数据目录内，并受 realpath、MIME、大小和数量限制。
+- 管理面 OpenCode 资源（MCP/Skills）只做配置包装：尊重 `OPENCODE_CONFIG_DIR`（默认 `~/.config/opencode`），密钥值强制使用 `{env:VAR}`，写入前备份并原子替换，config hash 冲突返回 409。
 
 ## 长期运行
 
-systemd / Docker 部署说明见 [`deploy/systemd/README.md`](https://github.com/fyerfyer/opencode-qq-adapter/blob/main/deploy/systemd/README.md)。
+systemd / Docker 部署说明见 [`deploy/systemd/README.md`](https://github.com/fyerfyer/opencode-qq-adapter/blob/main/deploy/systemd/README.md)。推荐使用内置安装器：
+
+```bash
+opencode-qq service install --config ~/.config/opencode-qq/config.yaml
+opencode-qq service status
+opencode-qq service logs -f
+opencode-qq service doctor
+opencode-qq service restart
+opencode-qq service rebuild   # 仅源码 checkout：pnpm build + restart
+```
 
 停止 bridge 时先关闭 HTTP 监听，再清理审批、会话、插件、OneBot 和 OpenCode；Ctrl+C 超过 15 秒会强制退出。NapCat Docker 容器不会被 bridge 停止，需要时手动执行：
 
@@ -333,14 +355,15 @@ pnpm test:e2e            # Playwright E2E
 项目结构：
 
 ```text
-src/                    bridge：OneBot、router、conversation、policy、store、admin、plugins
+src/                    bridge：OneBot、router、triggers、conversation、qq、policy、store、admin、plugins、systemd
 packages/plugin-sdk/    Runtime Plugin 契约（API v3 + manifest 校验）
 packages/plugin-manager/ 插件控制面（安装/更新/回滚/卸载/UI token；无 marketplace）
 packages/plugin-ui/     插件 iframe 浏览器 bridge
 packages/memory/        独立记忆 Library（transcript/document/retrieval/orchestration）
 packages/judge/         独立 Judge Library（boolean/choice/score、并发/熔断/缓存）
 packages/roleplay/      可选 Roleplay Runtime Plugin（消费 memory/judge）
-packages/webui/         本机管理前端
+packages/automation/    可选 Automation Runtime Plugin（RSS/BestBlogs 定时摘要）
+packages/webui/         本机管理前端（React + TanStack Query）
 examples/               Runtime Plugin 示例
 plugin/                 OpenCode 插件（qq_send_image / qq_send_file）
 ```
@@ -351,6 +374,7 @@ plugin/                 OpenCode 插件（qq_send_image / qq_send_file）
 - npm：<https://www.npmjs.com/package/opencode-qq-adapter>
 - Runtime Plugin SDK：<https://www.npmjs.com/package/@opencode-qq/plugin-sdk>
 - Roleplay：<https://www.npmjs.com/package/@opencode-qq/roleplay>
+- Automation：<https://www.npmjs.com/package/@opencode-qq/automation>
 - 问题反馈：<https://github.com/fyerfyer/opencode-qq-adapter/issues>
 
 ## License

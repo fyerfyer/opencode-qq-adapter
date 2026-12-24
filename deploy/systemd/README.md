@@ -1,5 +1,20 @@
 # Long-running deployment (systemd user units)
 
+The bridge ships a `service` command that resolves the absolute Node/OpenCode paths, writes both user units, backs up changed unit files, runs `daemon-reload`, enables/starts them and tries `loginctl enable-linger`:
+
+```bash
+opencode-qq service install --config ~/.config/opencode-qq/config.yaml
+opencode-qq service status
+opencode-qq service logs -n 100        # add -f to follow
+opencode-qq service doctor
+opencode-qq service restart            # add --opencode to also restart OpenCode
+opencode-qq service rebuild            # pnpm build + restart (source checkout)
+```
+
+`install` requires a built `dist/main.js` (run `pnpm build` first in a source checkout) and an executable configured by `opencode.service.command`; it uses `EnvironmentFile=-<config dir>/.env`, `Restart=on-failure`, `TimeoutStopSec=20` and absolute Node/entry paths. If `OPENCODE_CONFIG_DIR` is set when installing, it is written into both units.
+
+The manual steps below remain available if you prefer editing the sample units yourself.
+
 For an npm install, run `opencode-qq setup` first and point the unit at the
 global binary/config instead:
 
