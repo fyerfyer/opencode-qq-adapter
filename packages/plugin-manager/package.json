@@ -1,0 +1,39 @@
+{
+  "name": "@opencode-qq/plugin-manager",
+  "version": "0.1.0",
+  "description": "Runtime plugin control plane for opencode-qq-adapter (install, update, rollback, uninstall, UI tokens; no marketplace)",
+  "type": "module",
+  "license": "MIT",
+  "private": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "dist/",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepack": "pnpm build"
+  },
+  "dependencies": {
+    "@opencode-qq/plugin-sdk": "workspace:^",
+    "yaml": "^2.8.1",
+    "yauzl": "^3.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.12",
+    "@types/yauzl": "^3.4.0",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=22.11"
+  }
+}

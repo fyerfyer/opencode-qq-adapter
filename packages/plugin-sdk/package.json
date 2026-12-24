@@ -17,6 +17,10 @@
       "types": "./dist/sdk.d.ts",
       "import": "./dist/sdk.js"
     },
+    "./manifest": {
+      "types": "./dist/manifest-contract.d.ts",
+      "import": "./dist/manifest-contract.js"
+    },
     "./testing": {
       "types": "./dist/testing.d.ts",
       "import": "./dist/testing.js"
@@ -29,6 +33,14 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "prepack": "pnpm build"
+  },
+  "dependencies": {
+    "semver": "^7.7.3",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@types/semver": "^7.7.1",
+    "typescript": "^5.9.3"
   },
   "keywords": [
     "opencode",

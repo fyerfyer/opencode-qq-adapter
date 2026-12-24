@@ -175,6 +175,8 @@ export interface PluginAgentCompletion {
   prompt: string;
   /** Hard timeout; clamped by the core. Defaults to 90 seconds. */
   timeoutMs?: number;
+  /** Optional cancellation signal; combined with plugin disposal and timeout. */
+  signal?: AbortSignal;
   /** Short audit label, e.g. `roleplay.memory.facts`. */
   label?: string;
   /** Optional audit context; never used for routing. */

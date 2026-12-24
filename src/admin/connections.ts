@@ -181,7 +181,7 @@ export class AdminConnectionService {
    * plugin so it can recreate clients that captured the old value.
    *
    * The key must already appear in the plugin's options (for example
-   * `jev_api_key_env: TYPESAFE_API_KEY`). This prevents a sandboxed plugin UI
+   * `jev_api_key_env: JEV_API_KEY`). This prevents a sandboxed plugin UI
    * from overwriting unrelated environment variables.
    */
   async savePluginSecret(pluginId: string, input: PluginSecretInput): Promise<PluginSecretResult> {

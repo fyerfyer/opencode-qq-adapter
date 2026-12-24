@@ -14,6 +14,7 @@ const DISPOSE_TIMEOUT_MS = 5_000;
 interface NormalizedUtilityInput {
   prompt: string;
   timeoutMs: number;
+  signal?: AbortSignal;
   label: string;
   chatKey: string | null;
   actorQq: number | null;
@@ -110,11 +111,18 @@ export class UtilityRunner {
     const startedAt = this.#now();
     const controller = new AbortController();
     const instanceSignal = this.#abort.get(instance.id)?.signal;
+    const externalSignal = request.signal;
     const abortFromInstance = (): void => controller.abort();
+    const abortFromExternal = (): void => controller.abort();
     if (instanceSignal?.aborted === true) {
       controller.abort();
     } else {
       instanceSignal?.addEventListener("abort", abortFromInstance, { once: true });
+    }
+    if (externalSignal?.aborted === true) {
+      controller.abort();
+    } else {
+      externalSignal?.addEventListener("abort", abortFromExternal, { once: true });
     }
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -129,6 +137,7 @@ export class UtilityRunner {
         agent.generateText({ prompt: request.prompt, signal: controller.signal }),
         request.timeoutMs + 1_000,
         "utility agent completion",
+        controller.signal,
       );
       const text = result.text.trim();
       if (text.length === 0) {
@@ -144,6 +153,7 @@ export class UtilityRunner {
     } finally {
       clearTimeout(timer);
       instanceSignal?.removeEventListener("abort", abortFromInstance);
+      externalSignal?.removeEventListener("abort", abortFromExternal);
       this.#audit.record({
         ts: this.#now(),
         actorQq: request.actorQq,
@@ -200,5 +210,15 @@ function normalizeUtilityInput(input: PluginAgentCompletion): NormalizedUtilityI
     typeof input.actorQq === "number" && Number.isSafeInteger(input.actorQq) && input.actorQq > 0
       ? input.actorQq
       : null;
-  return { prompt, timeoutMs, label, chatKey, actorQq };
+  if (input.signal !== undefined && !(input.signal instanceof AbortSignal)) {
+    throw new Error("utility signal must be an AbortSignal");
+  }
+  return {
+    prompt,
+    timeoutMs,
+    ...(input.signal !== undefined ? { signal: input.signal } : {}),
+    label,
+    chatKey,
+    actorQq,
+  };
 }

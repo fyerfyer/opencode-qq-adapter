@@ -12,13 +12,16 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  PLUGIN_ARCHIVE_LIMITS,
+  PluginInstallError,
+  PluginInstaller,
+} from "../../packages/plugin-manager/src/index.js";
 import { ConfigEditor } from "../../src/admin/config-editor.js";
 import { parseConfigSource } from "../../src/config/loader.js";
 import { applyHotConfig } from "../../src/config/reload.js";
 import type { AppConfig } from "../../src/config/schema.js";
 import type { PluginHost, PluginRuntimeStatus, PluginStatus } from "../../src/plugins/host.js";
-import { PluginInstaller } from "../../src/plugins/install/installer.js";
-import { PLUGIN_ARCHIVE_LIMITS, PluginInstallError } from "../../src/plugins/install/types.js";
 import { PLUGIN_API_VERSION } from "../../src/plugins/sdk.js";
 import { makeZip } from "../helpers/zip.js";
 

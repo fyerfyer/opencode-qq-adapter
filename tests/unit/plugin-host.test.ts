@@ -58,7 +58,7 @@ async function makeHost(
     store.close();
     logger.flush?.();
   });
-  return { host, onebot, config, root };
+  return { host, onebot, config, root, store };
 }
 
 function command(
@@ -334,6 +334,25 @@ describe("PluginHost", () => {
     };
     expect(lastRun).toMatchObject({ runId: "run_fixture", status: "completed" });
     expect(lastRun.quote?.text).toBe("quoted history");
+  });
+
+  it("logs and audits formatReply hook failures without breaking the run", async () => {
+    const { host, store } = await makeHost({
+      "failing-hook-fixture": { path: fixture("failing-hook") },
+    });
+    const plan = await host.formatReply(activeRun(), "final text");
+    expect(plan).toBeNull();
+    const audit = store.audit
+      .listRecent(20)
+      .find((record) => record.action === "plugin.hook_failed");
+    expect(audit).toBeDefined();
+    expect(audit?.detail).toMatchObject({
+      pluginId: "failing-hook-fixture",
+      hook: "formatReply",
+      runId: "run_reply_plan",
+      error: "fixture formatReply failure",
+    });
+    expect(String(audit?.detail.trace)).toContain("fixture formatReply failure");
   });
 
   it("resolves ordered text and image reply segments", async () => {

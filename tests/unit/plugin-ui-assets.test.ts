@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { PluginUiTokenSigner } from "../../src/admin/plugin-ui-token.js";
+import { PluginUiTokenSigner } from "../../packages/plugin-manager/src/index.js";
 import { AuditTrail } from "../../src/observability/audit.js";
 import { buildLogger } from "../../src/observability/logger.js";
 import { PluginHost } from "../../src/plugins/host.js";

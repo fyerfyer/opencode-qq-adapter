@@ -1,5 +1,8 @@
-import type { ConfigReloadResult } from "../../config/reload.js";
-import type { PluginRuntimeStatus, PluginStatus } from "../host.js";
+import type { PluginAdminPage } from "@opencode-qq/plugin-sdk";
+import type { parseDocument } from "yaml";
+
+export type PluginConfigDocument = ReturnType<typeof parseDocument>;
+export type PluginManagerRuntimeStatus = "disabled" | "loaded" | "failed" | "stopped";
 
 export const PLUGIN_ARCHIVE_LIMITS = {
   maxArchiveBytes: 20 * 1024 * 1024,
@@ -73,7 +76,7 @@ export interface PluginPackagePreview {
   existing: {
     id: string;
     version: string;
-    status: PluginRuntimeStatus;
+    status: PluginManagerRuntimeStatus;
     managed: boolean;
     sourceKind: "path" | "package";
   } | null;
@@ -81,7 +84,84 @@ export interface PluginPackagePreview {
   configPath: string | null;
 }
 
-export interface InstalledPluginStatus extends PluginStatus {
+export interface PluginManagerPluginStatus {
+  id: string;
+  name: string;
+  version: string;
+  apiVersion: number;
+  description: string | null;
+  status: PluginManagerRuntimeStatus;
+  error: string | null;
+  capabilities: string[];
+  commands: string[];
+  source: string;
+  sourceKind: "path" | "package";
+  loadedAt: number | null;
+  admin: {
+    routes: number;
+    pages: PluginAdminPage[];
+  };
+}
+
+export interface PluginManagerHostStatus {
+  enabled: boolean;
+  total: number;
+  loaded: number;
+  failed: number;
+  plugins: PluginManagerPluginStatus[];
+  message: string;
+}
+
+export interface PluginManagerHost {
+  readonly started: boolean;
+  status(): PluginManagerHostStatus;
+  reloadPlugin(id: string): Promise<PluginManagerRuntimeStatus>;
+}
+
+export interface PluginManagerConfigReloadResult {
+  ok: boolean;
+  applied: string[];
+  restartRequired: string[];
+  warnings: string[];
+  error?: string;
+}
+
+export interface PluginManagerConfigSaveResult {
+  path: string;
+  hash: string;
+  warnings: string[];
+  reload: PluginManagerConfigReloadResult;
+}
+
+export interface PluginManagerConfigEditor {
+  readonly enabled: boolean;
+  read(): Promise<{ hash: string; path: string }>;
+  mutate(
+    mutator: (document: PluginConfigDocument) => void,
+    expectedHash?: string,
+  ): Promise<PluginManagerConfigSaveResult>;
+}
+
+export interface PluginManagerPluginConfig {
+  enabled: boolean;
+  path?: string;
+  package?: string;
+  options?: Record<string, unknown>;
+}
+
+export interface PluginManagerConfig {
+  storage: { plugins_dir: string };
+  plugins: Record<string, PluginManagerPluginConfig>;
+}
+
+export interface PluginManagerLogger {
+  debug(obj: object, msg?: string): void;
+  info(obj: object, msg?: string): void;
+  warn(obj: object, msg?: string): void;
+  error(obj: object, msg?: string): void;
+}
+
+export interface InstalledPluginStatus extends PluginManagerPluginStatus {
   managed: boolean;
 }
 
@@ -98,7 +178,7 @@ export interface PluginInstallInfo {
 export interface PluginActionResult {
   plugin: InstalledPluginStatus;
   install: PluginInstallInfo | null;
-  reload: ConfigReloadResult;
+  reload: PluginManagerConfigReloadResult;
   warnings: string[];
 }
 
@@ -106,6 +186,6 @@ export interface PluginUninstallResult {
   configRemoved: boolean;
   codeRemoved: boolean;
   dataDeleted: boolean;
-  reload: ConfigReloadResult;
+  reload: PluginManagerConfigReloadResult;
   warnings: string[];
 }

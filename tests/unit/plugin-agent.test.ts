@@ -240,6 +240,19 @@ describe("PluginHost utility agent", () => {
     );
   });
 
+  it("aborts an in-flight utility when its caller AbortSignal fires", async () => {
+    const fake = makeFakeAgent({ slow: true });
+    const { host, onebot } = await makeHost({ "utility-fixture": fixture("utility") }, fake.agent);
+    await host.dispatchCommand(utilityCommand("fx-utility-signal", ""));
+    await waitFor(
+      () => onebot.texts().some((text) => text.startsWith("error:")),
+      1000,
+      "aborted utility error",
+    );
+    expect(fake.generateCalls).toHaveLength(1);
+    expect(fake.generateCalls[0]?.signal?.aborted).toBe(true);
+  });
+
   it("aborts in-flight utility runs when the plugin is disposed", async () => {
     const fake = makeFakeAgent({ slow: true });
     const { host, onebot } = await makeHost({ "utility-fixture": fixture("utility") }, fake.agent);

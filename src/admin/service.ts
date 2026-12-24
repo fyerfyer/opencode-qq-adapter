@@ -1,3 +1,8 @@
+import type {
+  PluginActionResult,
+  PluginPackagePreview,
+  PluginUninstallResult,
+} from "@opencode-qq/plugin-manager";
 import type { Logger } from "pino";
 import { isChatProjectId } from "../chat/project.js";
 import type { ConfigReloadResult } from "../config/reload.js";
@@ -7,11 +12,6 @@ import type { AuditEntry } from "../domain/audit.js";
 import type { AuditTrail } from "../observability/audit.js";
 import type { HealthService } from "../observability/health.js";
 import type { PluginHost } from "../plugins/host.js";
-import type {
-  PluginActionResult,
-  PluginPackagePreview,
-  PluginUninstallResult,
-} from "../plugins/install/types.js";
 import type { PluginAdminActor, PluginAdminResult } from "../plugins/sdk.js";
 import { hourlyLimit, hourlyRequestCount } from "../policy/quota.js";
 import type { AgentModel, AgentPort } from "../ports/agent.js";

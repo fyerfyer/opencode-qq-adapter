@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { extractZip } from "../../src/plugins/install/archive.js";
+import { extractZip } from "../../packages/plugin-manager/src/index.js";
 import { makeZip } from "../helpers/zip.js";
 
 const dirs: string[] = [];

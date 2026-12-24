@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { inspectPackage } from "../../src/plugins/install/package.js";
+import { inspectPackage } from "../../packages/plugin-manager/src/index.js";
 
 const dirs: string[] = [];
 

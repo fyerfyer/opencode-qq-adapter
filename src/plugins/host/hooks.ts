@@ -15,6 +15,7 @@ import type {
   PluginRunStatus,
 } from "../sdk.js";
 import {
+  describeError,
   isPromptPatch,
   isRecord,
   toPluginChat,
@@ -29,7 +30,7 @@ import { normalizeReplyPlan } from "./reply-plan.js";
 import type { PluginConversationSource, PluginProfileResult, PluginPromptResult } from "./types.js";
 
 const HOOK_TIMEOUT_MS = 2_000;
-const REPLY_HOOK_TIMEOUT_MS = 4_000;
+const REPLY_HOOK_TIMEOUT_MS = 25_000;
 const MAX_PLUGIN_CONTEXT_CHARS = 12_000;
 const TRUNCATION_MARKER = "…（插件上下文已截断）";
 
@@ -233,10 +234,31 @@ export class PluginHooksDispatcher {
         });
         if (plan !== null) return plan;
       } catch (error) {
-        this.#logger.warn(
-          { err: error, pluginId: instance.id, runId: active.record.id },
+        const trace = error instanceof Error ? (error.stack ?? null) : null;
+        this.#logger.error(
+          {
+            err: error,
+            pluginId: instance.id,
+            runId: active.record.id,
+            hook: "formatReply",
+            trace,
+          },
           "Plugin formatReply hook failed; sending the original reply",
         );
+        this.#audit.record({
+          ts: this.#now(),
+          actorQq: active.message.userId,
+          chatKey: active.message.chat.chatKey,
+          projectId: active.record.projectId,
+          action: "plugin.hook_failed",
+          detail: {
+            pluginId: instance.id,
+            hook: "formatReply",
+            runId: active.record.id,
+            error: describeError(error),
+            trace: trace === null ? null : trace.slice(0, 4000),
+          },
+        });
       }
     }
     return null;

@@ -1,0 +1,19 @@
+{
+  "name": "@fixture/failing-hook",
+  "version": "0.1.0",
+  "type": "module",
+  "opencodeQq": {
+    "id": "failing-hook-fixture",
+    "name": "Failing hook fixture",
+    "version": "0.1.0",
+    "apiVersion": 3,
+    "description": "Plugin host formatReply failure fixture",
+    "capabilities": [
+      "hooks"
+    ],
+    "engines": {
+      "opencodeQq": ">=0.2.0 <0.3.0"
+    },
+    "entry": "./index.ts"
+  }
+}

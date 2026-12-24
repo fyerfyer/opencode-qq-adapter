@@ -15,6 +15,7 @@
   },
   "include": [
     "../../src/plugins/sdk.ts",
+    "../../src/plugins/manifest-contract.ts",
     "../../src/plugins/storage.ts",
     "../../src/plugins/testing.ts",
     "../../src/plugins/ui-protocol.ts"

@@ -4,7 +4,7 @@ Experimental SDK for building QQ-side plugins for [`opencode-qq-adapter`](https:
 
 A plugin is trusted code that runs inside the bridge process. It can register QQ commands, inject prompt context, observe run completion, send text/images/files through the core media pipeline, and persist data in its own directory. Plugins cannot install or select Agents/models/permissions, replace the permission engine, or access core SQLite tables. Main QQ/Roleplay runs use the core OpenCode session path; `agent.complete` uses stateless OpenCode text generation without creating a session.
 
-The SDK is at API v3. Additive changes are expected; breaking changes require a new `PLUGIN_API_VERSION`. v3 removes `workspaceId`, `promptText`, the duplicate `events` capability/`ctx.events`/`PluginEventMap`, and session-scoped utility results; `agent.complete` is stateless.
+The SDK is at API v3. Additive changes are expected; breaking changes require a new `PLUGIN_API_VERSION`. v3 removes `workspaceId`, `promptText`, the duplicate `events` capability/`ctx.events`/`PluginEventMap`, and session-scoped utility results; `agent.complete` is stateless and accepts an optional `AbortSignal`. The shared manifest schema and compatibility checks are exported from `@opencode-qq/plugin-sdk/manifest` so the Runtime Host and Plugin Manager validate the same contract.
 
 ## Extension types
 
@@ -319,7 +319,7 @@ A command that should only work in one chat type can still declare `chats: ["pri
 - `security.max_prompt_chars` limits only the user's raw text.
 - Plugin-injected `prepend` + `append` context has a separate 12,000-character budget per prompt. Oversized context is truncated, logged and audited; the user message is still accepted.
 - `beforePrompt` / `afterRun` / `onConfigReload` hooks have a 2-second timeout.
-- `formatReply` has a 4-second timeout.
+- `formatReply` has a 25-second timeout (allowing network judges such as Jev).
 - A slow plugin is skipped or falls back to the original reply; it must not block the QQ run queue.
 
 ## Media and paths

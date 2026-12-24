@@ -1,23 +1,23 @@
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import {
+  PLUGIN_ARCHIVE_LIMITS,
+  type PluginActionResult,
+  PluginInstallError,
+  PluginInstaller,
+  type PluginPackagePreview,
+  PluginUiTokenSigner,
+  type PluginUninstallResult,
+} from "@opencode-qq/plugin-manager";
 import type { Logger } from "pino";
 import type { AppConfig } from "../config/schema.js";
 import type { AuditEntry } from "../domain/audit.js";
 import type { AuditTrail } from "../observability/audit.js";
 import type { PluginHost, PluginHostStatus, PluginStatus } from "../plugins/host.js";
-import { PluginInstaller } from "../plugins/install/installer.js";
-import {
-  PLUGIN_ARCHIVE_LIMITS,
-  type PluginActionResult,
-  PluginInstallError,
-  type PluginPackagePreview,
-  type PluginUninstallResult,
-} from "../plugins/install/types.js";
 import type { PluginAdminActor, PluginAdminResult } from "../plugins/sdk.js";
 import { PLUGIN_UI_PROTOCOL_VERSION } from "../plugins/ui-protocol.js";
 import type { ConfigEditor, ConfigSaveResult } from "./config-editor.js";
 import { AdminError } from "./errors.js";
-import { PluginUiTokenSigner } from "./plugin-ui-token.js";
 
 export interface AdminPluginStatus extends PluginStatus {
   managed: boolean;

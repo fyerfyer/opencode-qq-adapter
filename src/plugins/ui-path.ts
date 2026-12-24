@@ -1,4 +1,4 @@
-import { extname, isAbsolute } from "node:path";
+import { extname } from "node:path";
 
 const CONTENT_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -25,24 +25,8 @@ const CONTENT_TYPES: Record<string, string> = {
   ".wasm": "application/wasm",
 };
 
-/** Normalize a package-relative UI path and reject traversal or absolute paths. */
-export function normalizeUiRelativePath(value: string, label = "UI path"): string {
-  if (typeof value !== "string" || value.trim().length === 0) {
-    throw new Error(`${label} must be a non-empty string`);
-  }
-  const normalized = value.replaceAll("\\", "/").trim();
-  if (normalized.startsWith("/") || isAbsolute(normalized)) {
-    throw new Error(`${label} must be relative`);
-  }
-  if (normalized.includes("\0")) throw new Error(`${label} contains a null byte`);
-  const segments = normalized.split("/");
-  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
-    throw new Error(`${label} must not contain empty, '.' or '..' segments`);
-  }
-  return segments.join("/");
-}
-
 export { isPathInside } from "../util/path.js";
+export { normalizeUiRelativePath } from "./manifest-contract.js";
 
 export function pluginUiContentType(file: string): string {
   return CONTENT_TYPES[extname(file).toLowerCase()] ?? "application/octet-stream";

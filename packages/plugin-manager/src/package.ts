@@ -1,6 +1,5 @@
 import { readdir, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
-import { isPathInside } from "../../util/path.js";
 import {
   assertManifestCompatible,
   type PackageManifest,
@@ -8,7 +7,8 @@ import {
   parsePackageManifest,
   readPackageJsonFile,
   resolveEntry,
-} from "../manifest.js";
+} from "@opencode-qq/plugin-sdk/manifest";
+import { isPathInside } from "./path.js";
 import { PluginInstallError } from "./types.js";
 
 export interface PackageInspection {

@@ -159,16 +159,36 @@ export function describeError(error: unknown): string {
   return message.length > 240 ? `${message.slice(0, 240)}…` : message;
 }
 
-export async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+export async function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string,
+  signal?: AbortSignal,
+): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
+  let onAbort: (() => void) | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
     timer.unref?.();
   });
+  const aborted =
+    signal === undefined
+      ? null
+      : new Promise<never>((_resolve, reject) => {
+          if (signal.aborted) {
+            reject(new Error(`${label} aborted`));
+            return;
+          }
+          onAbort = () => reject(new Error(`${label} aborted`));
+          signal.addEventListener("abort", onAbort, { once: true });
+        });
   try {
-    return await Promise.race([promise, timeout]);
+    return await Promise.race([promise, timeout, ...(aborted === null ? [] : [aborted])]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    if (signal !== undefined && onAbort !== undefined) {
+      signal.removeEventListener("abort", onAbort);
+    }
   }
 }
 

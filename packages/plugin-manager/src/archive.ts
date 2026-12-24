@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import yauzl from "yauzl";
-import { isPathInside } from "../../util/path.js";
+import { isPathInside } from "./path.js";
 import { type ExtractResult, PLUGIN_ARCHIVE_LIMITS, PluginInstallError } from "./types.js";
 
 interface ExtractLimits {
