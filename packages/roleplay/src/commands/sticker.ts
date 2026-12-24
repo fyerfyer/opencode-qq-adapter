@@ -2,10 +2,7 @@ import { defineCommand, type PluginCommands } from "@opencode-qq/plugin-sdk";
 import type { RoleplayRuntime } from "../runtime.js";
 import { chooseSticker, listEmotions, stickerCount } from "../stickers.js";
 
-export function registerStickerCommand(
-  commands: PluginCommands,
-  runtime: RoleplayRuntime,
-): void {
+export function registerStickerCommand(commands: PluginCommands, runtime: RoleplayRuntime): void {
   commands.register(
     defineCommand({
       name: "sticker",

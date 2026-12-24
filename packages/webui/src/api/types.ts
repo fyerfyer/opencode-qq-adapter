@@ -417,6 +417,8 @@ export interface RoleplaySummary {
   };
   jev: {
     judge: string;
+    url?: string;
+    model?: string;
     apiKeyEnv: string;
     apiKeyConfigured: boolean;
     configured: boolean;

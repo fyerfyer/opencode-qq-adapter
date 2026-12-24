@@ -1,6 +1,6 @@
-import { ImageOff } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
 import { api } from "@rp/api/client";
+import { ImageOff } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 
 const cache = new Map<string, Promise<string>>();
@@ -79,15 +79,11 @@ export function PluginImage({
     );
   }
   if (url === null) {
-    return <div className={cn("animate-pulse bg-muted/40", className)} aria-label={alt} />;
+    return (
+      <div role="img" className={cn("animate-pulse bg-muted/40", className)} aria-label={alt} />
+    );
   }
   return (
-    <img
-      src={url}
-      alt={alt}
-      loading="lazy"
-      className={className}
-      onError={() => setFailed(true)}
-    />
+    <img src={url} alt={alt} loading="lazy" className={className} onError={() => setFailed(true)} />
   );
 }

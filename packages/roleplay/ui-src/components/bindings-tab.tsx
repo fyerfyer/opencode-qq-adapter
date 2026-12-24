@@ -1,7 +1,8 @@
+import { api, errorMessage } from "@rp/api/client";
+import { useApiQuery } from "@rp/hooks/use-api-query";
+import { toast } from "@rp/toast";
 import { Link2, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { toast } from "@rp/toast";
-import { api, errorMessage } from "@rp/api/client";
 import type { RoleplayBinding } from "@/api/types";
 import { ConfirmDelete } from "@/components/common/confirm-delete";
 import { EmptyState, ErrorState, LoadingState } from "@/components/common/data-state";
@@ -17,7 +18,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { useApiQuery } from "@rp/hooks/use-api-query";
 import { formatDate } from "@/lib/utils";
 
 export function BindingsTab() {

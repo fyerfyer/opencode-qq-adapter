@@ -1,3 +1,4 @@
+import { PluginImage } from "@rp/components/plugin-image";
 import { diffLines } from "diff";
 import { ImageIcon } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -7,7 +8,6 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { PluginImage } from "@rp/components/plugin-image";
 
 export function Field({
   label,
@@ -119,11 +119,7 @@ export function StickerImage({
   className?: string;
 }) {
   return (
-    <PluginImage
-      path={src}
-      alt={alt}
-      className={cn("h-full w-full object-contain", className)}
-    />
+    <PluginImage path={src} alt={alt} className={cn("h-full w-full object-contain", className)} />
   );
 }
 

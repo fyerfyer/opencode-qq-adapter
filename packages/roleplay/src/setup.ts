@@ -92,7 +92,9 @@ export async function runRoleplaySetup(
   const projectId = sanitizeProjectId(options.projectId ?? existingProjectId(raw) ?? "roleplay");
   const personasDir = resolvePath(
     dirname(configPath),
-    options.personasDir ?? existingPersonasDir(raw, projectId) ?? defaultPersonasDir(raw, configPath),
+    options.personasDir ??
+      existingPersonasDir(raw, projectId) ??
+      defaultPersonasDir(raw, configPath),
   );
   const pluginPath = resolvePath(
     dirname(configPath),
@@ -237,14 +239,13 @@ export async function runRoleplayDoctor(
   const projectId = text(pluginOptions.project_id, "roleplay");
   const projects = isRecord(raw.projects) ? raw.projects : {};
   const project = isRecord(projects[projectId]) ? projects[projectId] : null;
-  checks.push(check("project", project !== null, `projects.${projectId}`, project ? "存在" : "缺少"));
+  checks.push(
+    check("project", project !== null, `projects.${projectId}`, project ? "存在" : "缺少"),
+  );
   if (project !== null) {
     const projectPath = resolvePath(dirname(configPath), text(project.path, ""));
     const storage = isRecord(raw.storage) ? raw.storage : {};
-    const pluginsDir = resolvePath(
-      dirname(configPath),
-      text(storage.plugins_dir, "var/plugins"),
-    );
+    const pluginsDir = resolvePath(dirname(configPath), text(storage.plugins_dir, "var/plugins"));
     const defaultPersonasDir = join(pluginsDir, "roleplay", "personas");
     const personasDir = resolvePath(
       dirname(configPath),
@@ -267,30 +268,22 @@ export async function runRoleplayDoctor(
         String(project.managed_by),
       ),
     );
-    checks.push(
-      check(
-        "personas_exists",
-        existsSync(personasDir),
-        "persona 目录存在",
-        personasDir,
-      ),
-    );
+    checks.push(check("personas_exists", existsSync(personasDir), "persona 目录存在", personasDir));
   }
   const pluginPath = text(plugin?.path, "");
   checks.push(
     check(
       "plugin_path",
-      pluginPath.length > 0 && existsSync(join(resolvePath(dirname(configPath), pluginPath), "package.json")),
+      pluginPath.length > 0 &&
+        existsSync(join(resolvePath(dirname(configPath), pluginPath), "package.json")),
       "插件入口",
       pluginPath || "(未配置)",
     ),
   );
   const judge = text(pluginOptions.sticker_judge, "jev");
-  const keyName = text(pluginOptions.jev_api_key_env, "TYPESAFE_API_KEY");
+  const keyName = text(pluginOptions.jev_api_key_env, "JEV_API_KEY");
   if (judge === "jev" || judge === "hybrid") {
-    checks.push(
-      check("jev_key", (env[keyName] ?? "").trim().length > 0, "Jev API key", keyName),
-    );
+    checks.push(check("jev_key", (env[keyName] ?? "").trim().length > 0, "Jev API key", keyName));
   }
   const opencode = isRecord(raw.opencode) ? raw.opencode : {};
   const agentId =

@@ -1,18 +1,10 @@
 import { defineCommand, type PluginCommands } from "@opencode-qq/plugin-sdk";
-import {
-  formatDiff,
-  formatHistory,
-  formatMemoryView,
-  formatSearch,
-} from "../format.js";
+import { formatDiff, formatHistory, formatMemoryView, formatSearch } from "../format.js";
 import type { RoleplayRuntime } from "../runtime.js";
 
 const MAX_REMEMBER_CHARS = 200;
 
-export function registerMemoryCommands(
-  commands: PluginCommands,
-  runtime: RoleplayRuntime,
-): void {
+export function registerMemoryCommands(commands: PluginCommands, runtime: RoleplayRuntime): void {
   commands.register(
     defineCommand({
       name: "memory",
@@ -41,9 +33,7 @@ export function registerMemoryCommands(
           if (!result.enabled) return "记忆整理未启用。";
           if (result.cooldown) return "刚整理过，请稍后再试。";
           if (result.failed) return `整理失败：${result.summary}`;
-          return result.changed
-            ? `整理完成：${result.summary}`
-            : "整理完成：没有新的记忆变化。";
+          return result.changed ? `整理完成：${result.summary}` : "整理完成：没有新的记忆变化。";
         }
 
         if (sub === "history") {

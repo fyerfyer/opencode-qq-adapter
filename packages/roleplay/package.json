@@ -58,6 +58,7 @@
   },
   "dependencies": {
     "@character-foundry/character-foundry": "^0.6.0",
+    "@opencode-qq/judge": "workspace:^",
     "@opencode-qq/memory": "workspace:^",
     "@opencode-qq/plugin-sdk": "workspace:^",
     "better-sqlite3": "^12.4.1",

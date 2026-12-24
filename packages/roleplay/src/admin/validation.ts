@@ -23,11 +23,7 @@ export function chatFromKey(chatKey: string): PluginChat | null {
   return null;
 }
 
-export function jevTextOverride(
-  value: unknown,
-  label: string,
-  maxLength: number,
-): string | null {
+export function jevTextOverride(value: unknown, label: string, maxLength: number): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "string") {
     throw new AdminHttpError(400, "invalid_jev_setting", `${label} 必须是字符串。`);
@@ -40,18 +36,18 @@ export function jevTextOverride(
   return text;
 }
 
-export function jevBaseUrlOverride(value: string): string {
+export function jevUrlOverride(value: string): string {
   let parsed: URL;
   try {
     parsed = new URL(value);
   } catch {
-    throw new AdminHttpError(400, "invalid_jev_base_url", "Jev Base URL 不合法。");
+    throw new AdminHttpError(400, "invalid_jev_url", "Jev 评估 URL 不合法。");
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new AdminHttpError(
       400,
-      "invalid_jev_base_url",
-      "Jev Base URL 必须以 http:// 或 https:// 开头。",
+      "invalid_jev_url",
+      "Jev 评估 URL 必须以 http:// 或 https:// 开头。",
     );
   }
   return value;
@@ -62,5 +58,5 @@ export function jevTimeoutOverride(value: unknown, fallback: number): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     throw new AdminHttpError(400, "invalid_jev_setting", "超时时间必须是数字。");
   }
-  return Math.min(4000, Math.max(300, Math.round(value)));
+  return Math.min(20_000, Math.max(300, Math.round(value)));
 }

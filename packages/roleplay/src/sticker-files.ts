@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { isPathInside } from "./path.js";
 import { ensureStickerThumbnail } from "./thumbnails.js";
@@ -172,11 +181,7 @@ export function detectImageMime(data: Uint8Array): string | null {
     const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
     if (png.every((byte, index) => data[index] === byte)) return "image/png";
     if (String.fromCharCode(...data.subarray(0, 3)) === "GIF") return "image/gif";
-    if (
-      data[0] === 0xff &&
-      data[1] === 0xd8 &&
-      data[2] === 0xff
-    ) {
+    if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) {
       return "image/jpeg";
     }
     const head = String.fromCharCode(...data.subarray(0, 4));

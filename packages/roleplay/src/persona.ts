@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { access, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseCard, type ExtractedAsset } from "@character-foundry/character-foundry/loader";
+import { type ExtractedAsset, parseCard } from "@character-foundry/character-foundry/loader";
 import type { CCv3Data } from "@character-foundry/character-foundry/schemas";
 import { normalizeEmotionName } from "./stickers.js";
 import { normalizeWorldbook, type WorldbookEntry } from "./worldbook.js";
@@ -256,10 +256,7 @@ async function readPersonaRecord(dir: string): Promise<PersonaRecord | null> {
   } as PersonaRecord;
 }
 
-export async function getPersona(
-  personasDir: string,
-  id: string,
-): Promise<PersonaRecord | null> {
+export async function getPersona(personasDir: string, id: string): Promise<PersonaRecord | null> {
   if (!PERSONA_ID.test(id)) return null;
   return readPersonaRecord(join(personasDir, id)).catch(() => null);
 }

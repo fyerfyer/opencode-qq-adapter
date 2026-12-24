@@ -4,8 +4,8 @@ import { definePlugin } from "@opencode-qq/plugin-sdk";
 import { registerRoleplayAdmin } from "./admin.js";
 import { registerRoleplayCommands } from "./commands/index.js";
 import { parseRoleplayOptions, type RoleplayOptions } from "./options.js";
-import { createRoleplayRuntime } from "./runtime.js";
 import { registerRoleplayHooks } from "./runtime/hooks.js";
+import { createRoleplayRuntime } from "./runtime.js";
 
 export default definePlugin<RoleplayOptions>({
   options: { parse: parseRoleplayOptions },
@@ -30,7 +30,7 @@ export default definePlugin<RoleplayOptions>({
       stickerCache: runtime.stickerCache,
       worldbookFor: runtime.worldbookFor,
       stickerCatalogFor: runtime.stickerCatalogFor,
-      jev: runtime.jev,
+      emotionJudge: runtime.emotionJudge,
     });
 
     mkdirSync(runtime.personasDir, { recursive: true, mode: 0o700 });

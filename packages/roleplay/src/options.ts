@@ -18,8 +18,7 @@ export interface RoleplayOptions {
   stickerDelayMs: number;
   stickerCooldownMs: number;
   stickerJudge: StickerJudge;
-  jevBaseUrl: string;
-  jevEndpoint: string;
+  jevUrl: string;
   jevModel: string;
   jevApiKeyEnv: string;
   jevMinConfidence: number;
@@ -40,9 +39,7 @@ export interface RoleplayOptions {
 }
 
 function record(input: unknown): Record<string, unknown> {
-  return input !== null && typeof input === "object"
-    ? (input as Record<string, unknown>)
-    : {};
+  return input !== null && typeof input === "object" ? (input as Record<string, unknown>) : {};
 }
 
 function text(value: unknown, fallback: string): string {
@@ -71,6 +68,20 @@ function envName(value: unknown, fallback: string): string {
   return name;
 }
 
+function httpUrl(value: unknown, fallback: string): string {
+  const url = text(value, fallback);
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("jev_url must be a valid http(s) URL");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("jev_url must use http:// or https://");
+  }
+  return url;
+}
+
 function stickerJudge(value: unknown): StickerJudge {
   if (value === undefined) return "jev";
   if (value === "off" || value === "tag" || value === "jev" || value === "hybrid") {
@@ -90,8 +101,9 @@ export function parseRoleplayOptions(input: unknown): RoleplayOptions {
   }
 
   // Legacy `agent`, `model`, `memory_utility_agent`, `memory_utility_model`,
-  // `install_agent` and `opencode_config_dir` keys are intentionally ignored:
-  // the core and the project own Agent/model selection.
+  // `install_agent`, `opencode_config_dir`, `jev_base_url` and `jev_endpoint`
+  // keys are intentionally ignored: the core owns Agent/model selection and
+  // the judge endpoint is a single full URL.
   return {
     projectId,
     personasDir: optionalText(value.personas_dir),
@@ -110,13 +122,12 @@ export function parseRoleplayOptions(input: unknown): RoleplayOptions {
     stickerDelayMs: number(value.sticker_delay_ms, 600, 200, 5000),
     stickerCooldownMs: number(value.sticker_cooldown_ms, 10_000, 0, 600_000),
     stickerJudge: stickerJudge(value.sticker_judge),
-    jevBaseUrl: text(value.jev_base_url, "https://api.typesafe.ai/v1"),
-    jevEndpoint: text(value.jev_endpoint, "decisions"),
-    jevModel: text(value.jev_model, "jev-latest"),
-    jevApiKeyEnv: envName(value.jev_api_key_env, "TYPESAFE_API_KEY"),
+    jevUrl: httpUrl(value.jev_url, "https://api.typesafe.ai/v1/systemone"),
+    jevModel: text(value.jev_model, "jev-1.14.0"),
+    jevApiKeyEnv: envName(value.jev_api_key_env, "JEV_API_KEY"),
     jevMinConfidence: fraction(value.jev_min_confidence, 0.45, 0, 1),
     jevMinStickerOk: fraction(value.jev_min_sticker_ok, 0.6, 0, 1),
-    jevTimeoutMs: number(value.jev_timeout_ms, 2500, 300, 4000),
+    jevTimeoutMs: number(value.jev_timeout_ms, 20_000, 300, 20_000),
     memoryEnabled: value.memory_enabled !== false && value.memory_llm !== false,
     memoryUtilityTimeoutMs: number(value.memory_utility_timeout_ms, 90_000, 5_000, 300_000),
     memoryConsolidateEveryTurns: number(

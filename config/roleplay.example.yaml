@@ -70,22 +70,17 @@ plugins:
       sticker_delay_ms: 600
       sticker_cooldown_ms: 10000
       # tag | jev | hybrid | off. `jev` sends the current user message and
-      # character reply to a Jev decision endpoint, then thresholds on
-      # confidence + sticker_ok. `hybrid` tries a model tag first.
+      # character reply to a Jev evaluation endpoint, then thresholds on
+      # confidence + sticker_ok probability. `hybrid` tries a model tag first.
       sticker_judge: jev
-      # TypeSafe direct:
-      jev_base_url: https://api.typesafe.ai/v1
-      jev_endpoint: systemone
-      jev_model: jev-latest
-      # OpenRouter/relay example:
-      # jev_base_url: https://openrouter.ai/api
-      # jev_endpoint: alpha/decisions
-      # jev_model: typesafe/jev-1.14
+      # Full evaluation endpoint URL (not a base URL + path pair).
+      jev_url: https://api.typesafe.ai/v1/systemone
+      jev_model: jev-1.14.0
       # Secret is read from the environment, never from YAML.
-      jev_api_key_env: TYPESAFE_API_KEY
+      jev_api_key_env: JEV_API_KEY
       jev_min_confidence: 0.45
       jev_min_sticker_ok: 0.6
-      jev_timeout_ms: 2800
+      jev_timeout_ms: 20000
 
       # Long-term memory lives in Markdown documents under
       # <storage.plugins_dir>/roleplay/memory/<persona>/<scope>/.

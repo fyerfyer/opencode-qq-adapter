@@ -142,9 +142,7 @@ function finiteNumber(value: unknown, fallback: number): number {
 }
 
 function record(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object"
-    ? (value as Record<string, unknown>)
-    : {};
+  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
 function matchWholeWords(value: RawEntry): boolean | undefined {
@@ -229,7 +227,14 @@ export function parseStoredWorldbook(value: unknown): WorldbookEntry[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
     if (!isWorldbookEntry(item)) return [];
-    return [{ ...item, ...(typeof item.matchWholeWords === "boolean" ? { matchWholeWords: item.matchWholeWords } : {}) }];
+    return [
+      {
+        ...item,
+        ...(typeof item.matchWholeWords === "boolean"
+          ? { matchWholeWords: item.matchWholeWords }
+          : {}),
+      },
+    ];
   });
 }
 
@@ -284,11 +289,13 @@ export function selectWorldbookDetailed(
   const recent = scanDepth === 0 ? [] : context.recentTexts.slice(-scanDepth);
   const sources: ScanSource[] = [
     { kind: "current", label: "当前消息", text: context.currentText },
-    ...[...recent].reverse().map((text, index): ScanSource => ({
-      kind: "recent",
-      label: `最近第 ${index + 1} 条`,
-      text,
-    })),
+    ...[...recent].reverse().map(
+      (text, index): ScanSource => ({
+        kind: "recent",
+        label: `最近第 ${index + 1} 条`,
+        text,
+      }),
+    ),
   ];
   const selected: WorldbookEntry[] = [];
   const selectedIndexes = new Set<number>();
@@ -318,12 +325,7 @@ export function selectWorldbookDetailed(
         continue; // Cooldown: cannot activate at all.
       }
       if (entry.delay !== undefined && messageCount < entry.delay) continue;
-      const match = matchEntry(
-        entry,
-        sources,
-        round,
-        options.matchWholeWords === true,
-      );
+      const match = matchEntry(entry, sources, round, options.matchWholeWords === true);
       if (match === null) continue;
       if (round > 0 && !hasRecursionHit(match)) continue;
       const probability = entry.probability ?? 100;
@@ -453,9 +455,7 @@ function matchEntry(
 }
 
 function hasRecursionHit(match: WorldbookTraceMatch): boolean {
-  return [...match.primary, ...match.secondary].some(
-    (hit) => hit.sourceKind === "recursion",
-  );
+  return [...match.primary, ...match.secondary].some((hit) => hit.sourceKind === "recursion");
 }
 
 function findKeyHit(
@@ -529,11 +529,7 @@ export function renderWorldbook(entries: WorldbookEntry[]): string {
 }
 
 /** Human-readable trace for `!worldbook check`. */
-export function formatWorldbookTrace(
-  name: string,
-  input: string,
-  trace: WorldbookTrace,
-): string {
+export function formatWorldbookTrace(name: string, input: string, trace: WorldbookTrace): string {
   const lines: string[] = [
     `世界书：${name}（${trace.matches.length + trace.dropped.length} 条命中，扫描 ${trace.scanDepth} 条历史）`,
     `输入：${truncate(input.replace(/\s+/g, " ").trim(), 120)}`,
@@ -567,9 +563,7 @@ export function formatWorldbookTrace(
 function formatMatch(match: WorldbookTraceMatch): string {
   if (match.constant) return `${match.entry.name} [常驻]`;
   if (match.sticky === true) return `${match.entry.name} [黏性生效]`;
-  const primary = match.primary
-    .map((hit) => `「${hit.key}」← ${hit.source}`)
-    .join("、");
+  const primary = match.primary.map((hit) => `「${hit.key}」← ${hit.source}`).join("、");
   const secondary =
     match.secondary.length > 0
       ? `；次关键词 ${match.secondary.map((hit) => `「${hit.key}」← ${hit.source}`).join("、")}`

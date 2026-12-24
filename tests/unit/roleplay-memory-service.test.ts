@@ -198,7 +198,89 @@ describe("roleplay memory service", () => {
       senderName: "鱼片",
     });
     expect(retry.failed).toBe(true);
+    expect(retry.summary).toBe("整理失败，稍后自动重试");
     await service.dispose();
+    await ctx.close();
+  });
+
+  it("aborts an in-flight consolidation and leaves no memory behind on forgetAll", async () => {
+    const ctx = await setup();
+    const calls: PluginAgentCompletion[] = [];
+    const deferredAgent: PluginAgent = {
+      complete(input) {
+        calls.push(input);
+        return new Promise((_resolve, reject) => {
+          input.signal?.addEventListener(
+            "abort",
+            () => reject(new Error("memory completion aborted")),
+            { once: true },
+          );
+        });
+      },
+    };
+    const options = parseRoleplayOptions({
+      memory_consolidate_every_turns: 1,
+      memory_idle_debounce_ms: 0,
+      memory_refresh_cooldown_ms: 0,
+    });
+    const service = new MemoryService({
+      transcript: ctx.transcript,
+      documents: ctx.documents,
+      agent: deferredAgent,
+      logger,
+      options,
+    });
+    service.recordRun(runContext({ userText: "测试取消中的记忆整理。" }));
+    await waitFor(() => calls.length === 1, 1000, "in-flight memory completion");
+    const pendingForget = service.forgetAll({
+      personaId: "p",
+      scope: "private:1",
+      actorQq: 1,
+    });
+    await waitFor(() => calls[0]?.signal?.aborted === true, 1000, "memory abort signal");
+    const deleted = await pendingForget;
+    expect(calls[0]?.signal?.aborted).toBe(true);
+    expect(deleted.messages).toBeGreaterThan(0);
+    const view = await service.view({ personaId: "p", scope: "private:1", actorQq: 1 });
+    expect(view.user.exists).toBe(false);
+    expect(service.lastEvent({ personaId: "p", scope: "private:1" })).toBeNull();
+    await service.dispose();
+    await ctx.close();
+  });
+
+  it("aborts an in-flight consolidation on dispose without writing documents", async () => {
+    const ctx = await setup();
+    const calls: PluginAgentCompletion[] = [];
+    const deferredAgent: PluginAgent = {
+      complete(input) {
+        calls.push(input);
+        return new Promise((_resolve, reject) => {
+          input.signal?.addEventListener(
+            "abort",
+            () => reject(new Error("memory completion aborted")),
+            { once: true },
+          );
+        });
+      },
+    };
+    const service = new MemoryService({
+      transcript: ctx.transcript,
+      documents: ctx.documents,
+      agent: deferredAgent,
+      logger,
+      options: parseRoleplayOptions({
+        memory_consolidate_every_turns: 1,
+        memory_idle_debounce_ms: 0,
+        memory_refresh_cooldown_ms: 0,
+      }),
+    });
+    service.recordRun(runContext({ userText: "测试 dispose 取消记忆整理。" }));
+    await waitFor(() => calls.length === 1, 1000, "in-flight memory completion");
+    await service.dispose();
+    expect(calls[0]?.signal?.aborted).toBe(true);
+    const view = await service.view({ personaId: "p", scope: "private:1", actorQq: 1 });
+    expect(view.user.exists).toBe(false);
+    expect(view.lastEvent).toBeNull();
     await ctx.close();
   });
 

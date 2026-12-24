@@ -1,3 +1,9 @@
+import { BindingsTab } from "@rp/components/bindings-tab";
+import { MemoryTab } from "@rp/components/memory-tab";
+import { type MemoryTarget, PersonasTab } from "@rp/components/personas-tab";
+import { SettingsTab } from "@rp/components/settings-tab";
+import { StickersTab } from "@rp/components/stickers-tab";
+import { useApiQuery } from "@rp/hooks/use-api-query";
 import {
   BookOpen,
   CheckCircle2,
@@ -12,16 +18,10 @@ import { useEffect, useState } from "react";
 import type { RoleplaySummary } from "@/api/types";
 import { ErrorState, LoadingState } from "@/components/common/data-state";
 import { PageHeader } from "@/components/common/page-header";
-import { BindingsTab } from "@rp/components/bindings-tab";
-import { MemoryTab } from "@rp/components/memory-tab";
-import { type MemoryTarget, PersonasTab } from "@rp/components/personas-tab";
-import { SettingsTab } from "@rp/components/settings-tab";
-import { StickersTab } from "@rp/components/stickers-tab";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useApiQuery } from "@rp/hooks/use-api-query";
 
 function readTab(): string {
   const hash = location.hash.replace(/^#/, "");

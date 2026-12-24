@@ -1,4 +1,4 @@
-import { readFile, readdir, realpath, stat } from "node:fs/promises";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
 import { safeMemorySegment } from "@opencode-qq/memory";
 import type { PluginAdminRequestContext } from "@opencode-qq/plugin-sdk";
@@ -103,10 +103,7 @@ function memoryDocInfo(
   };
 }
 
-export async function memoryTarget(
-  deps: RoleplayAdminDeps,
-  context: PluginAdminRequestContext,
-) {
+export async function memoryTarget(deps: RoleplayAdminDeps, context: PluginAdminRequestContext) {
   const personaId = context.query.get("persona") ?? "";
   const scope = context.query.get("scope") ?? "";
   const kind = context.query.get("kind") === "scene" ? "scene" : "user";
@@ -211,10 +208,7 @@ export async function memoryHistory(
   }));
 }
 
-export async function readMemoryHistory(
-  deps: RoleplayAdminDeps,
-  path: string,
-): Promise<string> {
+export async function readMemoryHistory(deps: RoleplayAdminDeps, path: string): Promise<string> {
   const root = deps.memoryRoot;
   const resolved = await realpath(path).catch(() => path);
   if (!isPathInside(root, resolved, { allowRoot: false })) {

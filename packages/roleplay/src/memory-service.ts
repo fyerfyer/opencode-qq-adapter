@@ -1,15 +1,19 @@
-import type {
-  MemoryEvent,
-  MemorySnippet,
-  TranscriptStore,
+import {
+  type ConsolidationContext,
+  type ConsolidationOutcome,
+  ConsolidationScheduler,
+  type MemoryComplete,
+  type MemoryEvent,
+  type MemorySnippet,
+  type TranscriptStore,
 } from "@opencode-qq/memory";
 import type { PluginAgent, PluginLogger } from "@opencode-qq/plugin-sdk";
 import {
   applyOperations,
   type MemoryDoc,
   type MemoryDocRef,
-  MemoryDocumentStore,
-  parseDocument,
+  type MemoryDocumentStore,
+  searchDocument,
 } from "./memory-document.js";
 import { buildConsolidationPrompt, parseConsolidation } from "./memory-ops.js";
 import type { RoleplayOptions } from "./options.js";
@@ -82,11 +86,13 @@ interface ConsolidateOutcome {
 }
 
 /**
- * Markdown memory orchestration.
+ * Roleplay Markdown memory orchestration.
  *
  * Raw messages are written to SQLite for FTS/evidence. Stable memory lives in
  * Markdown documents and is updated by a background utility agent using
- * section-level operations. Every consolidation is recorded in memory_events.
+ * section-level operations. Per-scope scheduling, debounce, backoff and
+ * cancellation live in `@opencode-qq/memory`; Roleplay owns the prompt/parse
+ * policy, persona binding and section rules.
  */
 export class MemoryService {
   readonly #transcript: TranscriptStore;
@@ -95,12 +101,7 @@ export class MemoryService {
   readonly #logger: PluginLogger;
   readonly #options: RoleplayOptions;
   readonly #now: () => number;
-  readonly #pending = new Map<string, number>();
-  readonly #jobs = new Map<string, Promise<ConsolidateOutcome>>();
-  readonly #timers = new Map<string, NodeJS.Timeout>();
-  readonly #lastRefresh = new Map<string, number>();
-  readonly #retryAfter = new Map<string, number>();
-  readonly #generation = new Map<string, number>();
+  readonly #scheduler: ConsolidationScheduler<ConsolidateInput>;
   #disposed = false;
 
   constructor(input: MemoryServiceOptions) {
@@ -110,6 +111,15 @@ export class MemoryService {
     this.#logger = input.logger;
     this.#options = input.options;
     this.#now = input.now ?? Date.now;
+    this.#scheduler = new ConsolidationScheduler<ConsolidateInput>({
+      everyTurns: input.options.memoryConsolidateEveryTurns,
+      idleDebounceMs: input.options.memoryIdleDebounceMs,
+      refreshCooldownMs: input.options.memoryRefreshCooldownMs,
+      failureRetryMs: FAILURE_RETRY_MS,
+      now: this.#now,
+      logger: input.logger,
+      handler: (consolidateInput, context) => this.#consolidate(consolidateInput, context),
+    });
   }
 
   recordRun(input: RecordRunInput): void {
@@ -141,13 +151,7 @@ export class MemoryService {
       });
     }
     if (!this.#options.memoryEnabled) return;
-    const key = input.scope;
-    const pending = (this.#pending.get(key) ?? 0) + 1;
-    this.#pending.set(key, pending);
-    this.#scheduleIdle(input);
-    if (pending >= this.#options.memoryConsolidateEveryTurns) {
-      void this.#enqueue(input);
-    }
+    this.#scheduler.record(input.scope, input);
   }
 
   async refresh(input: ConsolidateInput): Promise<MemoryRefreshResult> {
@@ -160,9 +164,8 @@ export class MemoryService {
         summary: "记忆整理未启用",
       };
     }
-    const now = this.#now();
-    const last = this.#lastRefresh.get(input.scope) ?? 0;
-    if (now - last < this.#options.memoryRefreshCooldownMs) {
+    const outcome = await this.#scheduler.refresh(input.scope, input);
+    if (outcome.cooldown) {
       return {
         enabled: true,
         cooldown: true,
@@ -171,14 +174,20 @@ export class MemoryService {
         summary: "刚整理过，请稍后再试",
       };
     }
-    this.#lastRefresh.set(input.scope, now);
-    if (!this.#jobs.has(input.scope)) this.#pending.set(input.scope, 0);
-    const outcome = await this.#enqueue(input);
+    if (outcome.failed) {
+      return {
+        enabled: true,
+        cooldown: false,
+        changed: false,
+        failed: true,
+        summary: outcome.summary === "disposed" ? "记忆整理已关闭" : "整理失败，稍后自动重试",
+      };
+    }
     return {
       enabled: true,
       cooldown: false,
       changed: outcome.changed,
-      failed: outcome.failed,
+      failed: false,
       summary: outcome.summary,
     };
   }
@@ -213,19 +222,14 @@ export class MemoryService {
     };
     const bundle = await this.#documents.load(ref);
     const allUsers =
-      bundle.shared && input.allActors === true
-        ? await this.#documents.loadAllUserDocs(ref)
-        : [];
+      bundle.shared && input.allActors === true ? await this.#documents.loadAllUserDocs(ref) : [];
     return {
       shared: bundle.shared,
       user: bundle.user,
       scene: bundle.scene,
       allUsers,
       rawCount: this.#transcript.count(input.scope, input.personaId),
-      lastEvent: this.#transcript.latestMemoryEvent(
-        input.scope,
-        input.personaId,
-      ),
+      lastEvent: this.#transcript.latestMemoryEvent(input.scope, input.personaId),
     };
   }
 
@@ -235,8 +239,7 @@ export class MemoryService {
     actorQq: number;
     content: string;
   }): Promise<{ path: string }> {
-    const inFlight = this.#jobs.get(input.scope);
-    if (inFlight !== undefined) await inFlight;
+    await this.#scheduler.wait(input.scope);
     const ref = {
       namespace: input.personaId,
       scope: input.scope,
@@ -251,10 +254,7 @@ export class MemoryService {
       action: "manual_add",
       summary: `手动记忆：${content.slice(0, 80)}`,
       detail: { section: "手动记忆", content, path: written.path },
-      sourceMessageId: this.#transcript.latestMessageId(
-        input.scope,
-        input.personaId,
-      ),
+      sourceMessageId: this.#transcript.latestMessageId(input.scope, input.personaId),
       now: this.#now(),
     });
     return { path: written.path };
@@ -265,21 +265,12 @@ export class MemoryService {
     scope: string;
     actorQq: number;
   }): Promise<{ messages: number; events: number }> {
-    const inFlight = this.#jobs.get(input.scope);
-    if (inFlight !== undefined) await inFlight;
-    this.#generation.set(
-      input.scope,
-      (this.#generation.get(input.scope) ?? 0) + 1,
-    );
+    await this.#scheduler.cancel(input.scope);
     await this.#documents.forgetAll({
       namespace: input.personaId,
       scope: input.scope,
       actorQq: input.actorQq,
     });
-    this.#pending.delete(input.scope);
-    this.#retryAfter.delete(input.scope);
-    this.#lastRefresh.delete(input.scope);
-    this.#clearTimer(input.scope);
     return this.#transcript.forgetScope(input.scope, input.personaId);
   }
 
@@ -289,8 +280,7 @@ export class MemoryService {
     actorQq: number;
     section: string;
   }): Promise<boolean> {
-    const inFlight = this.#jobs.get(input.scope);
-    if (inFlight !== undefined) await inFlight;
+    await this.#scheduler.wait(input.scope);
     const removed = await this.#documents.forgetSection(
       {
         namespace: input.personaId,
@@ -313,11 +303,7 @@ export class MemoryService {
     return removed;
   }
 
-  history(input: {
-    personaId: string;
-    scope: string;
-    limit?: number;
-  }): MemoryEvent[] {
+  history(input: { personaId: string; scope: string; limit?: number }): MemoryEvent[] {
     return this.#transcript.listMemoryEvents(
       input.scope,
       input.personaId,
@@ -338,10 +324,7 @@ export class MemoryService {
     limit?: number;
   }): Promise<MemorySearchResult> {
     const query = input.query.trim();
-    const limit = Math.max(
-      1,
-      Math.floor(input.limit ?? this.#options.memoryRawTopK),
-    );
+    const limit = Math.max(1, Math.floor(input.limit ?? this.#options.memoryRawTopK));
     const messages =
       query.length === 0
         ? []
@@ -379,71 +362,11 @@ export class MemoryService {
       });
   }
 
-  #scheduleIdle(input: RecordRunInput): void {
-    const key = input.scope;
-    this.#clearTimer(key);
-    const delay = this.#options.memoryIdleDebounceMs;
-    if (delay <= 0) return;
-    const timer = setTimeout(() => {
-      this.#timers.delete(key);
-      if ((this.#pending.get(key) ?? 0) > 0) void this.#enqueue(input);
-    }, delay);
-    timer.unref?.();
-    this.#timers.set(key, timer);
-  }
-
-  #clearTimer(key: string): void {
-    const timer = this.#timers.get(key);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      this.#timers.delete(key);
-    }
-  }
-
-  #enqueue(input: ConsolidateInput): Promise<ConsolidateOutcome> {
-    const key = input.scope;
-    const existing = this.#jobs.get(key);
-    if (existing !== undefined) return existing;
-    const now = this.#now();
-    const retryAfter = this.#retryAfter.get(key) ?? 0;
-    if (now < retryAfter) {
-      return Promise.resolve({
-        changed: false,
-        failed: true,
-        summary: "上次整理失败，稍后重试",
-      });
-    }
-    const job = (async (): Promise<ConsolidateOutcome> => {
-      try {
-        const outcome = await this.#consolidate(input);
-        this.#retryAfter.delete(key);
-        return outcome;
-      } catch (error) {
-        this.#retryAfter.set(key, this.#now() + FAILURE_RETRY_MS);
-        this.#logger.warn(
-          { err: error, namespace: input.personaId, scope: input.scope },
-          "Roleplay memory consolidation failed; will retry later",
-        );
-        return {
-          changed: false,
-          failed: true,
-          summary: "整理失败，稍后自动重试",
-        };
-      } finally {
-        this.#jobs.delete(key);
-      }
-    })();
-    this.#jobs.set(key, job);
-    return job;
-  }
-
-  async #consolidate(input: ConsolidateInput): Promise<ConsolidateOutcome> {
-    const generation = this.#generation.get(input.scope) ?? 0;
-    const scheduledPending = this.#pending.get(input.scope) ?? 0;
-    const lastId = this.#transcript.lastConsolidatedMessageId(
-      input.scope,
-      input.personaId,
-    );
+  async #consolidate(
+    input: ConsolidateInput,
+    context: ConsolidationContext,
+  ): Promise<ConsolidateOutcome> {
+    const lastId = this.#transcript.lastConsolidatedMessageId(input.scope, input.personaId);
     const messages =
       lastId > 0
         ? this.#transcript.messagesAfter({
@@ -459,6 +382,9 @@ export class MemoryService {
           });
     if (messages.length === 0) {
       return { changed: false, failed: false, summary: "没有新的对话" };
+    }
+    if (!context.isCurrent()) {
+      return { changed: false, failed: false, summary: "cancelled" };
     }
 
     const ref: MemoryDocRef = {
@@ -489,17 +415,8 @@ export class MemoryService {
       userMaxChars: this.#options.memoryUserMaxChars,
       sceneMaxChars: this.#options.memorySceneMaxChars,
     });
-    const response = await this.#agent.complete({
-      prompt,
-      timeoutMs: this.#options.memoryUtilityTimeoutMs,
-      label: "roleplay.memory.consolidate",
-      chatKey: input.chatKey,
-      actorQq: input.actorQq,
-    });
-    if (
-      this.#disposed ||
-      (this.#generation.get(input.scope) ?? 0) !== generation
-    ) {
+    const response = await this.#completeConsolidation(input, prompt, context);
+    if (!context.isCurrent()) {
       return { changed: false, failed: false, summary: "记忆已被删除" };
     }
     const parsed = parseConsolidation(response.text);
@@ -511,22 +428,21 @@ export class MemoryService {
     const sceneResult =
       bundle.shared && bundle.scene !== null
         ? parsed.sceneOperations.length > 0 || bundle.scene.exists
-          ? applyOperations(
-              bundle.scene.content,
-              parsed.sceneOperations,
-              "scene",
-            )
+          ? applyOperations(bundle.scene.content, parsed.sceneOperations, "scene")
           : { content: bundle.scene.content, changed: false, changes: [] }
         : null;
     const changed = userResult.changed || sceneResult?.changed === true;
 
-    if (userResult.changed) {
+    if (userResult.changed && context.isCurrent()) {
       await this.#documents.writeUser(ref, userResult.content);
     }
-    if (sceneResult !== null && sceneResult.changed) {
+    if (sceneResult !== null && sceneResult.changed && context.isCurrent()) {
       await this.#documents.writeScene(ref, sceneResult.content);
     }
 
+    if (!context.isCurrent()) {
+      return { changed: false, failed: false, summary: "cancelled" };
+    }
     const sourceMessageId = messages.at(-1)?.id ?? lastId;
     this.#transcript.addMemoryEvent({
       namespace: input.personaId,
@@ -542,16 +458,6 @@ export class MemoryService {
       sourceMessageId,
       now: this.#now(),
     });
-    const remaining = Math.max(
-      0,
-      (this.#pending.get(input.scope) ?? scheduledPending) - scheduledPending,
-    );
-    if (remaining === 0) {
-      this.#pending.delete(input.scope);
-      this.#clearTimer(input.scope);
-    } else {
-      this.#pending.set(input.scope, remaining);
-    }
     this.#logger.info(
       {
         namespace: input.personaId,
@@ -565,38 +471,35 @@ export class MemoryService {
     return { changed, failed: false, summary: parsed.summary };
   }
 
+  async #completeConsolidation(
+    input: ConsolidateInput,
+    prompt: string,
+    context: ConsolidationContext,
+  ): Promise<{ text: string }> {
+    const complete: MemoryComplete = async (request, options) => {
+      const result = await this.#agent.complete({
+        prompt: request,
+        timeoutMs: options.timeoutMs,
+        signal: options.signal,
+        label: "roleplay.memory.consolidate",
+        chatKey: input.chatKey,
+        actorQq: input.actorQq,
+      });
+      return { text: result.text };
+    };
+    return complete(prompt, {
+      timeoutMs: this.#options.memoryUtilityTimeoutMs,
+      signal: context.signal,
+    });
+  }
+
   async idle(): Promise<void> {
-    while (this.#jobs.size > 0) {
-      await Promise.allSettled([...this.#jobs.values()]);
-    }
+    await this.#scheduler.idle();
   }
 
   async dispose(): Promise<void> {
+    if (this.#disposed) return;
     this.#disposed = true;
-    for (const timer of this.#timers.values()) clearTimeout(timer);
-    this.#timers.clear();
-    await this.idle();
+    await this.#scheduler.dispose();
   }
-}
-
-function searchDocument(
-  doc: MemoryDoc,
-  query: string,
-  source: string,
-): MemorySearchLine[] {
-  if (query.length === 0 || !doc.exists) return [];
-  const parsed = parseDocument(
-    doc.content,
-    doc.path.endsWith("scene.md") ? "scene" : "user",
-  );
-  const needle = query.toLowerCase();
-  const result: MemorySearchLine[] = [];
-  for (const [section, lines] of parsed.sections) {
-    for (const line of lines) {
-      if (line.toLowerCase().includes(needle)) {
-        result.push({ source, section, line: line.trim() });
-      }
-    }
-  }
-  return result;
 }

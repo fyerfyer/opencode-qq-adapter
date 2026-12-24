@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import {
   type ApplyResult,
+  applyOperations as applyMemoryOperations,
+  MemoryDocumentStore as BaseMemoryDocumentStore,
   type MemoryBundle,
   type MemoryDoc,
   type MemoryDocKind,
@@ -8,18 +10,17 @@ import {
   type MemoryDocPaths,
   type MemoryDocRef,
   type MemoryDocumentConfig,
-  MemoryDocumentStore as BaseMemoryDocumentStore,
   type MemoryHistoryEntry,
   type MemoryOperation,
   type MemorySection,
-  type ParsedDocument,
-  applyOperations as applyMemoryOperations,
   docForPrompt as memoryDocForPrompt,
+  sceneForPrompt as memorySceneForPrompt,
   normalizeDocument as normalizeMemoryDocument,
+  type ParsedDocument,
   parseDocument as parseMemoryDocument,
   renderDocument as renderMemoryDocument,
   safeMemorySegment,
-  sceneForPrompt as memorySceneForPrompt,
+  searchDocumentLines,
 } from "@opencode-qq/memory";
 
 export type {
@@ -127,4 +128,17 @@ export function docForPrompt(content: string, maxChars: number): string {
 
 export function sceneForPrompt(content: string, maxChars: number): string {
   return memorySceneForPrompt(content, maxChars, roleplayDocumentConfig);
+}
+
+export function searchDocument(
+  doc: MemoryDoc,
+  query: string,
+  source: string,
+): Array<{ source: string; section: string; line: string }> {
+  if (query.length === 0 || !doc.exists) return [];
+  const kind = doc.path.endsWith("scene.md") ? "scene" : "user";
+  return searchDocumentLines(doc.content, query, kind, roleplayDocumentConfig).map((entry) => ({
+    source,
+    ...entry,
+  }));
 }

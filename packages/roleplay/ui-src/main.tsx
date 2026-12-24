@@ -1,7 +1,7 @@
-import { createRoot } from "react-dom/client";
 import { connectPluginUi } from "@opencode-qq/plugin-ui";
 import { RoleplayPage } from "@rp/app";
 import { setPluginBridge } from "@rp/bridge";
+import { createRoot } from "react-dom/client";
 import "./index.css";
 
 async function boot(): Promise<void> {

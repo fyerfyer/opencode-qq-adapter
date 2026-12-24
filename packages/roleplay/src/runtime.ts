@@ -1,19 +1,20 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { JudgeClient } from "@opencode-qq/judge";
+import { TranscriptStore } from "@opencode-qq/memory";
 import type {
   PluginChat,
   PluginCommandContext,
   PluginContext,
   PluginMessage,
 } from "@opencode-qq/plugin-sdk";
-import { TranscriptStore } from "@opencode-qq/memory";
-import { BindingStore, type BindingRecord } from "./bindings.js";
-import { type DeliveryOptions } from "./delivery.js";
-import { JevEmotionJudge } from "./jev.js";
+import { type BindingRecord, BindingStore } from "./bindings.js";
+import type { DeliveryOptions } from "./delivery.js";
+import { EmotionJudge } from "./emotion-judge.js";
 import { MemoryDocumentStore } from "./memory-document.js";
 import { MemoryService } from "./memory-service.js";
-import { type RoleplayOptions } from "./options.js";
+import type { RoleplayOptions } from "./options.js";
 import { getPersona, type PersonaRecord } from "./persona.js";
 import { loadStickerCatalog, type StickerCatalog } from "./stickers.js";
 import {
@@ -37,7 +38,7 @@ export interface RoleplayRuntime {
   bindings: BindingStore;
   documents: MemoryDocumentStore;
   memory: MemoryService;
-  jev: JevEmotionJudge | null;
+  emotionJudge: EmotionJudge | null;
   worldbookCache: Map<string, WorldbookEntry[]>;
   stickerCache: Map<string, StickerCatalog>;
   lastStickers: Map<string, string>;
@@ -49,7 +50,11 @@ export interface RoleplayRuntime {
   worldbookFor(persona: PersonaRecord): Promise<WorldbookEntry[]>;
   boundPersona(chatKey: string): Promise<BoundPersona | null>;
   activePersona(chatKey: string): Promise<BoundPersona | null>;
-  activate(command: PluginCommandContext, persona: PersonaRecord, sendGreeting: boolean): Promise<string>;
+  activate(
+    command: PluginCommandContext,
+    persona: PersonaRecord,
+    sendGreeting: boolean,
+  ): Promise<string>;
   deliverMemory(command: PluginCommandContext, personaId: string, text: string): Promise<string>;
   dispose(): Promise<void>;
 }
@@ -69,12 +74,12 @@ export function deliveryOptions(options: RoleplayOptions): DeliveryOptions {
   };
 }
 
-export function createRoleplayRuntime(
-  context: PluginContext<RoleplayOptions>,
-): RoleplayRuntime {
+export function createRoleplayRuntime(context: PluginContext<RoleplayOptions>): RoleplayRuntime {
   const options = context.config;
   const personasDir =
-    options.personasDir !== null ? expandPath(options.personasDir) : join(context.dataDir, "personas");
+    options.personasDir !== null
+      ? expandPath(options.personasDir)
+      : join(context.dataDir, "personas");
   const stickerRoot = join(context.dataDir, "stickers");
   const memoryRoot = join(context.dataDir, "memory");
   const databasePath = join(context.dataDir, "roleplay.db");
@@ -96,23 +101,24 @@ export function createRoleplayRuntime(
   const stickerCache = new Map<string, StickerCatalog>();
   const lastStickers = new Map<string, string>();
   const lastStickerAt = new Map<string, number>();
-  const jevKey = process.env[options.jevApiKeyEnv]?.trim() ?? "";
-  const jev =
+  const judgeKey = process.env[options.jevApiKeyEnv]?.trim() ?? "";
+  const emotionJudge =
     options.stickerEnabled &&
     (options.stickerJudge === "jev" || options.stickerJudge === "hybrid") &&
-    jevKey.length > 0
-      ? new JevEmotionJudge({
-          baseUrl: options.jevBaseUrl,
-          endpoint: options.jevEndpoint,
-          apiKey: jevKey,
-          model: options.jevModel,
-          timeoutMs: options.jevTimeoutMs,
-        })
+    judgeKey.length > 0
+      ? new EmotionJudge(
+          new JudgeClient({
+            url: options.jevUrl,
+            apiKey: judgeKey,
+            model: options.jevModel,
+            timeoutMs: options.jevTimeoutMs,
+          }),
+        )
       : null;
   if (
     options.stickerEnabled &&
     (options.stickerJudge === "jev" || options.stickerJudge === "hybrid") &&
-    jev === null
+    emotionJudge === null
   ) {
     context.logger.warn(
       { env: options.jevApiKeyEnv },
@@ -121,9 +127,7 @@ export function createRoleplayRuntime(
   }
   let disposed = false;
 
-  const stickerCatalogFor = async (
-    persona: PersonaRecord | string,
-  ): Promise<StickerCatalog> => {
+  const stickerCatalogFor = async (persona: PersonaRecord | string): Promise<StickerCatalog> => {
     const personaId = typeof persona === "string" ? persona : persona.id;
     const cached = stickerCache.get(personaId);
     if (cached !== undefined) return cached;
@@ -176,7 +180,9 @@ export function createRoleplayRuntime(
     const alreadyOnProject = conversation?.projectId === options.projectId;
     const previousProjectId =
       existing?.previousProjectId ??
-      (conversation !== null && conversation !== undefined && conversation.projectId !== options.projectId
+      (conversation !== null &&
+      conversation !== undefined &&
+      conversation.projectId !== options.projectId
         ? conversation.projectId
         : options.fallbackProject);
 
@@ -248,7 +254,7 @@ export function createRoleplayRuntime(
     bindings,
     documents,
     memory,
-    jev,
+    emotionJudge,
     worldbookCache,
     stickerCache,
     lastStickers,

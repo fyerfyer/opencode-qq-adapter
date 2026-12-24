@@ -1,14 +1,6 @@
-import {
-  AdminHttpError,
-  type AdminRoute,
-  type RoleplayAdminDeps,
-  readJson,
-} from "./shared.js";
+import { AdminHttpError, type AdminRoute, type RoleplayAdminDeps, readJson } from "./shared.js";
 
-export function registerBindingRoutes(
-  route: AdminRoute,
-  deps: RoleplayAdminDeps,
-): void {
+export function registerBindingRoutes(route: AdminRoute, deps: RoleplayAdminDeps): void {
   route("GET", "/bindings", async () => {
     return {
       bindings: deps.bindings.list().map((binding) => ({

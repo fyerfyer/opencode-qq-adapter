@@ -1,4 +1,3 @@
-import { chooseSticker } from "../stickers.js";
 import {
   deleteStickerFile,
   readSticker,
@@ -6,12 +5,13 @@ import {
   renameStickerEmotion,
   saveStickerFiles,
 } from "../sticker-files.js";
+import { chooseSticker } from "../stickers.js";
 import {
   AdminHttpError,
   type AdminRoute,
-  type RoleplayAdminDeps,
   chatFromKey,
   param,
+  type RoleplayAdminDeps,
   readForm,
   readJson,
   requirePersona,
@@ -129,12 +129,7 @@ export function registerStickerRoutes(route: AdminRoute, deps: RoleplayAdminDeps
     const persona = await requirePersona(deps, String(body.persona ?? ""));
     const emotion = typeof body.emotion === "string" ? body.emotion : "";
     const catalog = await deps.stickerCatalogFor(persona.id);
-    const path = chooseSticker(
-      catalog,
-      emotion,
-      `admin-test:${persona.id}:${emotion}`,
-      new Map(),
-    );
+    const path = chooseSticker(catalog, emotion, `admin-test:${persona.id}:${emotion}`, new Map());
     if (path === null) {
       throw new AdminHttpError(404, "sticker_not_found", "没有该情绪的表情。");
     }

@@ -18,7 +18,7 @@ afterEach(async () => {
   for (const dispose of disposers.reverse()) await dispose();
   disposers.length = 0;
   vi.unstubAllGlobals();
-  delete process.env.TYPESAFE_API_KEY;
+  delete process.env.JEV_API_KEY;
 });
 
 async function setup() {
@@ -294,7 +294,7 @@ describe("roleplay admin API", () => {
   });
 
   it("tests the configured Jev endpoint and reports latency", async () => {
-    process.env.TYPESAFE_API_KEY = "jev-test-key";
+    process.env.JEV_API_KEY = "jev-test-key";
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {
@@ -302,7 +302,7 @@ describe("roleplay admin API", () => {
           JSON.stringify({
             answers: {
               emotion: { choice: "happy", confidence: 0.91, probabilities: { happy: 0.91 } },
-              sticker_ok: { noul: 0.88 },
+              sticker_ok: { type: "boolean", probability: 0.88 },
             },
             usage: { input_tokens: 10, output_tokens: 0, cost: 0 },
           }),
@@ -324,19 +324,19 @@ describe("roleplay admin API", () => {
       emotion: "happy",
       confidence: 0.91,
       stickerOk: 0.88,
-      apiKeyEnv: "TYPESAFE_API_KEY",
+      apiKeyEnv: "JEV_API_KEY",
     });
     expect(typeof result.latencyMs).toBe("number");
   });
 
   it("falls back to the persona's installed emotions when the request omits them", async () => {
-    process.env.TYPESAFE_API_KEY = "jev-test-key";
+    process.env.JEV_API_KEY = "jev-test-key";
     const fetchMock = vi.fn(async () => {
       return new Response(
         JSON.stringify({
           answers: {
             emotion: { choice: "happy", confidence: 0.9, probabilities: { happy: 0.9 } },
-            sticker_ok: { noul: 0.85 },
+            sticker_ok: { type: "boolean", probability: 0.85 },
           },
           usage: { input_tokens: 10, output_tokens: 0, cost: 0 },
         }),
@@ -368,13 +368,13 @@ describe("roleplay admin API", () => {
   });
 
   it("tests unsaved Jev overrides without requiring an env key", async () => {
-    delete process.env.TYPESAFE_API_KEY;
+    delete process.env.JEV_API_KEY;
     const fetchMock = vi.fn(async () => {
       return new Response(
         JSON.stringify({
           answers: {
             emotion: { choice: "happy", confidence: 0.9, probabilities: { happy: 0.9 } },
-            sticker_ok: { noul: 0.8 },
+            sticker_ok: { type: "boolean", probability: 0.8 },
           },
           usage: { input_tokens: 10, output_tokens: 0, cost: 0 },
         }),
@@ -390,8 +390,7 @@ describe("roleplay admin API", () => {
           replyText: "今天心情很好。",
           emotions: ["happy"],
           apiKey: "  form-key  ",
-          baseUrl: "https://origin.modelflare.dev/v1/",
-          endpoint: "/decisions/",
+          url: "https://origin.modelflare.dev/v1/evaluate",
           model: "jev-1.13.0",
           timeoutMs: 1200,
         },
@@ -401,12 +400,12 @@ describe("roleplay admin API", () => {
       emotion: "happy",
       confidence: 0.9,
       stickerOk: 0.8,
-      apiKeyEnv: "TYPESAFE_API_KEY",
+      apiKeyEnv: "JEV_API_KEY",
       apiKeySource: "form",
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const call = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(call[0]).toBe("https://origin.modelflare.dev/v1/decisions");
+    expect(call[0]).toBe("https://origin.modelflare.dev/v1/evaluate");
     const headers = call[1].headers as Record<string, string>;
     expect(headers.Authorization).toBe("Bearer form-key");
     const payload = JSON.parse(String(call[1].body)) as { model: string };
@@ -414,7 +413,7 @@ describe("roleplay admin API", () => {
   });
 
   it("explains how to configure Jev when neither the request nor env has a key", async () => {
-    delete process.env.TYPESAFE_API_KEY;
+    delete process.env.JEV_API_KEY;
     const { harness } = await setup();
     const response = await harness.dispatchAdmin("POST", "/test/jev", {
       body: { userText: "你好", replyText: "你好。", emotions: ["happy"] },

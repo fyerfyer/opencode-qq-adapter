@@ -1,12 +1,8 @@
 import { readdir, stat } from "node:fs/promises";
 import { basename } from "node:path";
-import {
-  listPersonas,
-  readPersonaCard,
-  readPersonaNotes as readNotes,
-} from "../persona.js";
-import { listEmotions, loadStickerCatalog, stickerCount } from "../stickers.js";
+import { listPersonas, readPersonaNotes as readNotes, readPersonaCard } from "../persona.js";
 import { type StickerFileInfo, scanStickerSet } from "../sticker-files.js";
+import { listEmotions, loadStickerCatalog, stickerCount } from "../stickers.js";
 import { listMemoryScopes } from "./memory-docs.js";
 import { requirePersona } from "./persona-access.js";
 import type { RoleplayAdminDeps } from "./types.js";
@@ -47,6 +43,8 @@ export async function summarize(deps: RoleplayAdminDeps): Promise<Record<string,
     },
     jev: {
       judge: deps.options.stickerJudge,
+      url: deps.options.jevUrl,
+      model: deps.options.jevModel,
       apiKeyEnv: deps.options.jevApiKeyEnv,
       apiKeyConfigured: (process.env[deps.options.jevApiKeyEnv]?.trim().length ?? 0) > 0,
       configured:
@@ -61,9 +59,9 @@ export async function summarize(deps: RoleplayAdminDeps): Promise<Record<string,
   };
 }
 
-export async function diagnostics(deps: RoleplayAdminDeps): Promise<
-  Array<{ id: string; ok: boolean; label: string; detail: string }>
-> {
+export async function diagnostics(
+  deps: RoleplayAdminDeps,
+): Promise<Array<{ id: string; ok: boolean; label: string; detail: string }>> {
   return [
     check("personas", await fileExists(deps.personasDir), "Persona 目录", deps.personasDir),
     check("stickers", await fileExists(deps.stickerRoot), "表情目录", deps.stickerRoot),

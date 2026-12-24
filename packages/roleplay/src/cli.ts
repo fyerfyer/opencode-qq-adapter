@@ -2,11 +2,7 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import {
-  defaultRoleplayConfigPath,
-  runRoleplayDoctor,
-  runRoleplaySetup,
-} from "./setup.js";
+import { defaultRoleplayConfigPath, runRoleplayDoctor, runRoleplaySetup } from "./setup.js";
 
 const HELP = `opencode-qq-roleplay
 

@@ -1,15 +1,9 @@
 import { defineCommand, type PluginCommands } from "@opencode-qq/plugin-sdk";
 import { capText } from "../format.js";
 import type { RoleplayRuntime } from "../runtime.js";
-import {
-  formatWorldbookTrace,
-  selectWorldbookDetailed,
-} from "../worldbook.js";
+import { formatWorldbookTrace, selectWorldbookDetailed } from "../worldbook.js";
 
-export function registerWorldbookCommand(
-  commands: PluginCommands,
-  runtime: RoleplayRuntime,
-): void {
+export function registerWorldbookCommand(commands: PluginCommands, runtime: RoleplayRuntime): void {
   commands.register(
     defineCommand({
       name: "worldbook",

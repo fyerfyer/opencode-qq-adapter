@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
 import { getPluginBridge } from "@rp/bridge";
+import type { ReactNode } from "react";
 
 export function CoreLink({
   to,

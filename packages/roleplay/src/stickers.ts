@@ -46,10 +46,7 @@ export function extractEmotionTag(input: string): EmotionTagResult {
  * caption, archived? }] }`); captions feed the sticker judge so its criteria
  * describe the actual installed assets instead of generic emotion names.
  */
-export async function loadStickerCatalog(
-  root: string,
-  personaId: string,
-): Promise<StickerCatalog> {
+export async function loadStickerCatalog(root: string, personaId: string): Promise<StickerCatalog> {
   const global = await scanRoot(join(root, "_global"), "_global");
   const persona = await scanRoot(join(root, personaId), personaId);
   const emotions = new Map<string, string[]>(global);
@@ -131,9 +128,7 @@ export function chooseSticker(
   if (files === undefined || files.length === 0) return null;
   const previous = last.get(key);
   const candidates =
-    files.length > 1 && previous !== undefined
-      ? files.filter((file) => file !== previous)
-      : files;
+    files.length > 1 && previous !== undefined ? files.filter((file) => file !== previous) : files;
   const pool = candidates.length > 0 ? candidates : files;
   const index = Math.min(pool.length - 1, Math.max(0, Math.floor(random() * pool.length)));
   const selected = pool[index] ?? files[0] ?? null;

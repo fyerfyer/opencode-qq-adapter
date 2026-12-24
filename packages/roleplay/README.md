@@ -1,6 +1,6 @@
 # @opencode-qq/roleplay
 
-Character Card V2/V3 roleplay plugin for `opencode-qq-adapter`. Worldbook selection supports one optional recursion pass, per-entry whole-word matching, and a debug command. Replies can append one emotion sticker. Memory is a human-readable Markdown document per persona/scope, consolidated by a background LLM; raw messages stay in SQLite for FTS and evidence. Reusable transcript/document primitives live in `@opencode-qq/memory`; roleplay policy stays here.
+Character Card V2/V3 roleplay plugin for `opencode-qq-adapter`. Worldbook selection supports one optional recursion pass, per-entry whole-word matching, and a debug command. Replies can append one emotion sticker. Memory is a human-readable Markdown document per persona/scope, consolidated by a background LLM; raw messages stay in SQLite for FTS and evidence. Reusable transcript/document/scheduler primitives live in `@opencode-qq/memory`; the shared decision client lives in `@opencode-qq/judge`.
 
 ## What it does
 
@@ -59,28 +59,27 @@ Assets live under the plugin data directory:
 
 ### Jev emotion judge
 
-The model tag is optional. For reliable automatic stickers, set `sticker_judge: jev`: the plugin sends only the current user message and the visible character reply to a Jev-style decision endpoint, asks one `Choice` question (`emotion`, including `none`) and one `Noul` question (`sticker_ok`), then thresholds `confidence` and `sticker_ok`.
+The model tag is optional. For reliable automatic stickers, set `sticker_judge: jev`: the plugin sends only the current user message and the visible character reply to a Jev-style decision endpoint, asks one `choice` question (`emotion`, including `none`) and one `boolean` question (`sticker_ok`, probability-thresholded), then thresholds `confidence` and `sticker_ok`.
 
 ```yaml
 sticker_judge: jev          # off | tag | jev | hybrid
 sticker_cooldown_ms: 30000  # minimum gap between automatic stickers; 0 disables
-jev_base_url: https://api.typesafe.ai/v1
-jev_endpoint: systemone     # decisions for OpenRouter/compatible relays
-jev_model: jev-latest
-jev_api_key_env: TYPESAFE_API_KEY
+jev_url: https://api.typesafe.ai/v1/systemone
+jev_model: jev-1.14.0
+jev_api_key_env: JEV_API_KEY
 jev_min_confidence: 0.45
-jev_min_sticker_ok: 0.8
-jev_timeout_ms: 2500
+jev_min_sticker_ok: 0.6
+jev_timeout_ms: 20000
 ```
 
-- `jev` is Jev-led; a model tag is ignored. If the key is missing, the plugin falls back to a valid model tag; if Jev fails or confidence is low, it sends text only.
+- `jev` is Jev-led; a model tag is ignored. If the key is missing, the plugin logs a warning and falls back to a valid model tag. Jev request/parse failures are not swallowed: `formatReply` throws a typed `JudgeError`, Roleplay logs the stack/request context, and the core records a `plugin.hook_failed` audit entry with the trace. Low confidence or `sticker_ok` below threshold means no sticker.
 - `sticker_cooldown_ms` limits automatic stickers to at most one per window; `0` disables the cooldown. `!sticker test` bypasses it.
 - `hybrid` tries a valid tag first, then Jev.
 - `tag` keeps the original tag-only behavior; `off` disables stickers but still strips tags.
 - The key is read from the environment variable named by `jev_api_key_env`; never put it in YAML. The Roleplay WebUI settings tab can write this `.env` key (write-only field) and has a **Test connection** button that performs one real Jev request and reports latency/confidence.
-- Only the current user message and visible assistant reply are sent (no system prompt, memory, or worldbook). `jev_timeout_ms` is kept under the core 4s reply-hook budget; failures degrade to text.
+- Only the current user message and visible assistant reply are sent (no system prompt, memory, or worldbook). `jev_timeout_ms` defaults to 20s and stays under the core 25s `formatReply` hook budget. Jev failures throw and are logged/audited with trace context (no silent fail-open).
 - Jev input is roughly 600-700 tokens per turn for this prompt; output tokens are free on Jev. Check your provider's current pricing and data policy.
-- For OpenRouter/compatible relays, use e.g. `jev_base_url: https://openrouter.ai/api`, `jev_endpoint: alpha/decisions`, `jev_model: typesafe/jev-1.14`, and an `OPENROUTER_API_KEY` env var.
+- `jev_url` is a complete evaluation endpoint (not a base URL plus path). `jev_api_key_env` names the env var to read; keep the default `JEV_API_KEY` unless integrating a custom relay.
 
 ## Memory model
 
@@ -168,6 +167,9 @@ From the monorepo:
 ```bash
 pnpm install
 pnpm build:sdk
+pnpm build:memory
+pnpm build:judge
+pnpm build:plugin-manager
 pnpm build:roleplay
 ```
 
@@ -224,13 +226,12 @@ plugins:
       sticker_delay_ms: 600
       sticker_cooldown_ms: 30000
       sticker_judge: jev
-      jev_base_url: https://api.typesafe.ai/v1
-      jev_endpoint: systemone
-      jev_model: jev-latest
-      jev_api_key_env: TYPESAFE_API_KEY
+      jev_url: https://api.typesafe.ai/v1/systemone
+      jev_model: jev-1.14.0
+      jev_api_key_env: JEV_API_KEY
       jev_min_confidence: 0.45
-      jev_min_sticker_ok: 0.8
-      jev_timeout_ms: 2500
+      jev_min_sticker_ok: 0.6
+      jev_timeout_ms: 20000
 
       memory_enabled: true
       # Consolidation uses OpenCode stateless generate, not a session.
@@ -339,7 +340,7 @@ QQ private/group message
 
 Stable character data lives in `personas/<id>/AGENTS.md`, so it stays at the front of the prompt. Roleplay mode rules are injected by the plugin in `beforePrompt`; `AGENTS.md` contains the card and user notes, not a duplicated safety footer. Volatile memory is a bounded user-message prefix near the end of the prompt prefix.
 
-The utility call uses the bridge's `context.agent.complete()` plugin API, which calls OpenCode stateless text generation (`generate`), not a session. It has a timeout, creates no OpenCode session, and never touches the user's roleplay session. Plugins cannot supply an Agent or model.
+The utility call uses the bridge's `context.agent.complete()` plugin API, which calls OpenCode stateless text generation (`generate`), not a session. It has a timeout, creates no OpenCode session, and never touches the user's roleplay session. Plugins cannot supply an Agent or model. Consolidation scheduling lives in `@opencode-qq/memory`; Judge requests live in `@opencode-qq/judge`.
 
 The generic SQLite/Markdown/retrieval primitives are in `@opencode-qq/memory`. This plugin supplies the persona/scope mapping, RP section schema, consolidation prompt, commands, and sticker semantics. It is a project-level component, not a core runtime dependency; if a second consumer appears, the package can be promoted to a core `context.memory` API without putting RP vocabulary into `src/`.
 

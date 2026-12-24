@@ -1,7 +1,10 @@
+import { api, errorMessage } from "@rp/api/client";
+import { CoreLink } from "@rp/components/core-link";
+import { useApiQuery } from "@rp/hooks/use-api-query";
+import { toast } from "@rp/toast";
 import {
   Bot,
   CheckCircle2,
-  KeyRound,
   LoaderCircle,
   Play,
   Save,
@@ -10,9 +13,6 @@ import {
   XCircle,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { CoreLink } from "@rp/components/core-link";
-import { toast } from "@rp/toast";
-import { api, errorMessage } from "@rp/api/client";
 import type {
   PluginOptionsSaveResult,
   PluginOptionsSnapshot,
@@ -33,7 +33,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useApiQuery } from "@rp/hooks/use-api-query";
 import { Field, SwitchField } from "./shared";
 
 type Options = Record<string, unknown>;
@@ -60,13 +59,12 @@ const ROLEPLAY_DEFAULTS: Options = {
   sticker_delay_ms: 600,
   sticker_cooldown_ms: 30000,
   sticker_judge: "jev",
-  jev_base_url: "https://api.typesafe.ai/v1",
-  jev_endpoint: "decisions",
-  jev_model: "jev-latest",
-  jev_api_key_env: "TYPESAFE_API_KEY",
+  jev_url: "https://api.typesafe.ai/v1/systemone",
+  jev_model: "jev-1.14.0",
+  jev_api_key_env: "JEV_API_KEY",
   jev_min_confidence: 0.45,
-  jev_min_sticker_ok: 0.8,
-  jev_timeout_ms: 2500,
+  jev_min_sticker_ok: 0.6,
+  jev_timeout_ms: 20000,
   memory_enabled: true,
   memory_utility_timeout_ms: 90000,
   memory_consolidate_every_turns: 8,
@@ -118,7 +116,7 @@ export function SettingsTab() {
       if (apiKey.length > 0) {
         const key =
           String(saved.options.jev_api_key_env ?? options.jev_api_key_env ?? "").trim() ||
-          "TYPESAFE_API_KEY";
+          "JEV_API_KEY";
         secret = await api.put<PluginSecretResult>("/plugins/roleplay/secrets", {
           key,
           value: apiKey,
@@ -129,9 +127,7 @@ export function SettingsTab() {
       setHash(saved.configHash ?? "");
       setResult(saved);
       toast.success(
-        secret === null
-          ? "Roleplay 配置已保存并热加载"
-          : "Roleplay 配置与 Jev 密钥已保存并热加载",
+        secret === null ? "Roleplay 配置已保存并热加载" : "Roleplay 配置与 Jev 密钥已保存并热加载",
       );
       if (secret?.reload?.ok === false) {
         toast.warning(`Jev 密钥已保存，但 Roleplay 重载失败：${secret.reload.error ?? "未知错误"}`);
@@ -164,11 +160,8 @@ export function SettingsTab() {
         // which is the same payload shape production judgments use.
         emotions: [],
         ...(jevApiKey.trim().length > 0 ? { apiKey: jevApiKey.trim() } : {}),
-        ...(String(options.jev_base_url ?? "").trim().length > 0
-          ? { baseUrl: String(options.jev_base_url).trim() }
-          : {}),
-        ...(String(options.jev_endpoint ?? "").trim().length > 0
-          ? { endpoint: String(options.jev_endpoint).trim() }
+        ...(String(options.jev_url ?? "").trim().length > 0
+          ? { url: String(options.jev_url).trim() }
           : {}),
         ...(String(options.jev_model ?? "").trim().length > 0
           ? { model: String(options.jev_model).trim() }
@@ -405,9 +398,9 @@ export function SettingsTab() {
           <Card>
             <CardHeader className="flex flex-row items-start justify-between gap-3">
               <div>
-                <CardTitle>Jev 端点</CardTitle>
+                <CardTitle>Jev 评估</CardTitle>
                 <CardDescription>
-                  Base URL、Endpoint 和模型写入 YAML；API Key 写入 .env。保存后自动重载
+                  完整评估 URL 和模型写入 YAML；API Key 写入 .env。保存后自动重载
                   Roleplay；测试连接优先使用当前表单值，留空的字段使用已保存配置。
                 </CardDescription>
               </div>
@@ -422,14 +415,9 @@ export function SettingsTab() {
             </CardHeader>
             <CardContent className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               <TextField
-                label="Base URL"
-                value={options.jev_base_url}
-                onChange={(value) => set("jev_base_url", value)}
-              />
-              <TextField
-                label="Endpoint"
-                value={options.jev_endpoint}
-                onChange={(value) => set("jev_endpoint", value)}
+                label="评估 URL"
+                value={options.jev_url}
+                onChange={(value) => set("jev_url", value)}
               />
               <TextField
                 label="模型"
@@ -470,7 +458,7 @@ export function SettingsTab() {
                 value={options.jev_timeout_ms}
                 onChange={(value) => set("jev_timeout_ms", value)}
                 min={300}
-                max={4000}
+                max={20000}
               />
               {jevTest !== null && (
                 <p
@@ -491,7 +479,8 @@ export function SettingsTab() {
             <CardHeader>
               <CardTitle>记忆整理</CardTitle>
               <CardDescription>
-                后台通过核心 qq-code Agent 的临时 session 生成 Markdown section 操作，不直接覆盖手动记忆。
+                后台通过核心 qq-code Agent 的无状态 generate 生成 Markdown section 操作，不创建
+                session，也不直接覆盖手动记忆。
               </CardDescription>
             </CardHeader>
             <CardContent className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">

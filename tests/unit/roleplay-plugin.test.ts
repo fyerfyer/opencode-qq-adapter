@@ -329,7 +329,7 @@ describe("roleplay plugin", () => {
           JSON.stringify({
             answers: {
               emotion: { choice: "sad", confidence: 0.81, probabilities: { sad: 0.9 } },
-              sticker_ok: { noul: 0.86 },
+              sticker_ok: { type: "boolean", probability: 0.86 },
             },
             usage: { input_tokens: 400, output_tokens: 50, cost: 0.00002 },
           }),
@@ -340,8 +340,7 @@ describe("roleplay plugin", () => {
     process.env.JEV_TEST_KEY = "test-key";
     const { harness, dataDir } = await setup({
       sticker_judge: "jev",
-      jev_base_url: "https://jev.test/v1",
-      jev_endpoint: "decisions",
+      jev_url: "https://jev.test/v1/evaluate",
       jev_model: "jev-test",
       jev_api_key_env: "JEV_TEST_KEY",
       jev_min_confidence: 0.55,
@@ -366,18 +365,18 @@ describe("roleplay plugin", () => {
       image: { path: "stickers/blue-fat-fish/sad/1.gif" },
     });
     expect(fetch).toHaveBeenCalledOnce();
-    expect(fetch.mock.calls[0]?.[0]).toBe("https://jev.test/v1/decisions");
+    expect(fetch.mock.calls[0]?.[0]).toBe("https://jev.test/v1/evaluate");
     delete process.env.JEV_TEST_KEY;
   });
 
-  it("does not send a sticker when Jev confidence is low or the request fails", async () => {
+  it("does not send a sticker when Jev confidence is low and throws when Jev fails", async () => {
     const lowConfidence = vi.fn(
       async () =>
         new Response(
           JSON.stringify({
             answers: {
               emotion: { choice: "sad", confidence: 0.2 },
-              sticker_ok: { noul: 0.9 },
+              sticker_ok: { type: "boolean", probability: 0.9 },
             },
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
@@ -416,14 +415,19 @@ describe("roleplay plugin", () => {
     await failed.harness.runCommand("persona", { args: ["use", "blue-fat-fish"] });
     await mkdir(join(failed.dataDir, "stickers", "blue-fat-fish", "sad"), { recursive: true });
     await writeFile(join(failed.dataDir, "stickers", "blue-fat-fish", "sad", "1.gif"), "GIF89a");
-    const failedPlan = await failed.harness.formatReply({
-      message: message("我今天被老板骂了"),
-      projectId: "roleplay",
-      conversation: null,
-      profile: null,
-      text: "别理那个老板。",
+    await expect(
+      failed.harness.formatReply({
+        message: message("我今天被老板骂了"),
+        projectId: "roleplay",
+        conversation: null,
+        profile: null,
+        text: "别理那个老板。",
+      }),
+    ).rejects.toMatchObject({
+      name: "JudgeError",
+      code: "network",
+      endpoint: "https://api.typesafe.ai/v1/systemone",
     });
-    expect(failedPlan?.segments.every((segment) => "text" in segment)).toBe(true);
     delete process.env.JEV_TEST_KEY;
   });
 

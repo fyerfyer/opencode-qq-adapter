@@ -1,3 +1,6 @@
+import { api, errorMessage } from "@rp/api/client";
+import { EmptyHint, Field } from "@rp/components/shared";
+import { toast } from "@rp/toast";
 import { BookOpen, LoaderCircle, Pencil, Plus, Save, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { RoleplayWorldbookEntry } from "@/api/types";
@@ -22,9 +25,6 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { api, errorMessage } from "@rp/api/client";
-import { EmptyHint, Field } from "@rp/components/shared";
-import { toast } from "@rp/toast";
 
 type WholeWordMode = "inherit" | "true" | "false";
 
@@ -167,6 +167,7 @@ export function WorldbookEditor({
           {entries.map((entry, index) => (
             <WorldbookRow
               // Entries have no stable id in the card format; index is the editing identity.
+              // biome-ignore lint/suspicious/noArrayIndexKey: card entries have no stable id; index is the editing identity
               key={`${entry.name}-${index}`}
               entry={entry}
               onEdit={() => openEdit(index)}
@@ -187,10 +188,10 @@ export function WorldbookEditor({
       <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle>{editing?.index === null ? "新增世界书条目" : "编辑世界书条目"}</DialogTitle>
-            <DialogDescription>
-              关键词命中后注入内容；常驻条目会直接进入上下文。
-            </DialogDescription>
+            <DialogTitle>
+              {editing?.index === null ? "新增世界书条目" : "编辑世界书条目"}
+            </DialogTitle>
+            <DialogDescription>关键词命中后注入内容；常驻条目会直接进入上下文。</DialogDescription>
           </DialogHeader>
           {editing !== null && (
             <div className="space-y-3">
@@ -198,7 +199,10 @@ export function WorldbookEditor({
                 <Input
                   value={editing.draft.name}
                   onChange={(event) =>
-                    setEditing({ ...editing, draft: { ...editing.draft, name: event.target.value } })
+                    setEditing({
+                      ...editing,
+                      draft: { ...editing.draft, name: event.target.value },
+                    })
                   }
                 />
               </Field>
@@ -292,7 +296,9 @@ export function WorldbookEditor({
                 <Toggle
                   label="启用"
                   checked={editing.draft.enabled}
-                  onChange={(enabled) => setEditing({ ...editing, draft: { ...editing.draft, enabled } })}
+                  onChange={(enabled) =>
+                    setEditing({ ...editing, draft: { ...editing.draft, enabled } })
+                  }
                 />
                 <Toggle
                   label="常驻"
@@ -443,7 +449,11 @@ function toDraft(entry: RoleplayWorldbookEntry): Draft {
     selective: entry.selective,
     caseSensitive: entry.caseSensitive,
     matchWholeWords:
-      entry.matchWholeWords === true ? "true" : entry.matchWholeWords === false ? "false" : "inherit",
+      entry.matchWholeWords === true
+        ? "true"
+        : entry.matchWholeWords === false
+          ? "false"
+          : "inherit",
     priority: String(entry.priority),
     insertionOrder: String(entry.insertionOrder),
     position: entry.position,

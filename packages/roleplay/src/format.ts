@@ -54,8 +54,7 @@ export function formatHistory(events: MemoryEvent[]): string {
     [
       `最近记忆变更（${events.length}）：`,
       ...events.map(
-        (event) =>
-          `- [${formatTimestamp(event.createdAt)}] ${event.action} · ${event.summary}`,
+        (event) => `- [${formatTimestamp(event.createdAt)}] ${event.action} · ${event.summary}`,
       ),
     ].join("\n"),
   );
@@ -63,10 +62,7 @@ export function formatHistory(events: MemoryEvent[]): string {
 
 export function formatDiff(event: MemoryEvent | null): string {
   if (event === null) return "还没有记忆变更。";
-  const lines = [
-    `最近变更：${formatTimestamp(event.createdAt)} · ${event.action}`,
-    event.summary,
-  ];
+  const lines = [`最近变更：${formatTimestamp(event.createdAt)} · ${event.action}`, event.summary];
   const detail = event.detail;
   if (detail !== null) {
     lines.push(...formatOperations("用户", detail.user));

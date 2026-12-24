@@ -7,10 +7,7 @@ import { registerRpCommand } from "./rp.js";
 import { registerStickerCommand } from "./sticker.js";
 import { registerWorldbookCommand } from "./worldbook.js";
 
-export function registerRoleplayCommands(
-  commands: PluginCommands,
-  runtime: RoleplayRuntime,
-): void {
+export function registerRoleplayCommands(commands: PluginCommands, runtime: RoleplayRuntime): void {
   registerCardCommand(commands, runtime);
   registerPersonaCommand(commands, runtime);
   registerStickerCommand(commands, runtime);

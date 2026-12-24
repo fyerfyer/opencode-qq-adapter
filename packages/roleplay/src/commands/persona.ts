@@ -3,10 +3,7 @@ import { getPersona, listPersonas } from "../persona.js";
 import type { RoleplayRuntime } from "../runtime.js";
 import { listEmotions, stickerCount } from "../stickers.js";
 
-export function registerPersonaCommand(
-  commands: PluginCommands,
-  runtime: RoleplayRuntime,
-): void {
+export function registerPersonaCommand(commands: PluginCommands, runtime: RoleplayRuntime): void {
   commands.register(
     defineCommand({
       name: "persona",

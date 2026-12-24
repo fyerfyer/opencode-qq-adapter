@@ -1,7 +1,4 @@
-import type {
-  PluginAdminRequestContext,
-  PluginAdminResult,
-} from "@opencode-qq/plugin-sdk";
+import type { PluginAdminRequestContext, PluginAdminResult } from "@opencode-qq/plugin-sdk";
 
 export class AdminHttpError extends Error {
   readonly status: number;

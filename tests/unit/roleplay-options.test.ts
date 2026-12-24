@@ -16,13 +16,12 @@ describe("roleplay options", () => {
       stickerDelayMs: 600,
       stickerCooldownMs: 10_000,
       stickerJudge: "jev",
-      jevBaseUrl: "https://api.typesafe.ai/v1",
-      jevEndpoint: "decisions",
-      jevModel: "jev-latest",
-      jevApiKeyEnv: "TYPESAFE_API_KEY",
+      jevUrl: "https://api.typesafe.ai/v1/systemone",
+      jevModel: "jev-1.14.0",
+      jevApiKeyEnv: "JEV_API_KEY",
       jevMinConfidence: 0.45,
       jevMinStickerOk: 0.6,
-      jevTimeoutMs: 2500,
+      jevTimeoutMs: 20000,
       memoryEnabled: true,
       memoryConsolidateEveryTurns: 8,
       memoryIdleDebounceMs: 120_000,
@@ -49,8 +48,7 @@ describe("roleplay options", () => {
       worldbook_recursion_steps: 99,
       worldbook_match_whole_words: true,
       sticker_judge: "hybrid",
-      jev_base_url: "https://relay.test/v1",
-      jev_endpoint: "decisions",
+      jev_url: "https://relay.test/v1/evaluate",
       jev_model: "jev-1.13",
       jev_api_key_env: "JEV_TEST_KEY",
       jev_min_confidence: 0.9,
@@ -70,7 +68,7 @@ describe("roleplay options", () => {
       worldbookRecursionSteps: 3,
       worldbookMatchWholeWords: true,
       stickerJudge: "hybrid",
-      jevBaseUrl: "https://relay.test/v1",
+      jevUrl: "https://relay.test/v1/evaluate",
       jevModel: "jev-1.13",
       jevApiKeyEnv: "JEV_TEST_KEY",
       jevMinConfidence: 0.9,
@@ -95,6 +93,8 @@ describe("roleplay options", () => {
       memory_utility_model: "legacy/utility-model",
       install_agent: false,
       opencode_config_dir: "/tmp/opencode",
+      jev_base_url: "https://legacy.test/v1",
+      jev_endpoint: "decisions",
     });
     expect(options).not.toHaveProperty("agent");
     expect(options).not.toHaveProperty("model");
@@ -102,6 +102,14 @@ describe("roleplay options", () => {
     expect(options).not.toHaveProperty("memoryUtilityModel");
     expect(options).not.toHaveProperty("installAgent");
     expect(options).not.toHaveProperty("opencodeConfigDir");
+    expect(options).not.toHaveProperty("jevBaseUrl");
+    expect(options).not.toHaveProperty("jevEndpoint");
+    expect(options.jevUrl).toBe("https://api.typesafe.ai/v1/systemone");
+  });
+
+  it("rejects a non-http judge URL", () => {
+    expect(() => parseRoleplayOptions({ jev_url: "file:///tmp/judge" })).toThrow(/jev_url/);
+    expect(() => parseRoleplayOptions({ jev_url: "not a url" })).toThrow(/jev_url/);
   });
 
   it("rejects an invalid sticker judge", () => {

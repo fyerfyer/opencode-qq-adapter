@@ -1,16 +1,12 @@
+import { JudgeError } from "@opencode-qq/judge";
 import type { PluginContext, PluginRunContext } from "@opencode-qq/plugin-sdk";
 import { planReplyWithSticker } from "../delivery.js";
 import { guardRoleplayReply } from "../guard.js";
 import type { RoleplayOptions } from "../options.js";
-import { ROLEPLAY_MODE_INSTRUCTIONS, buildContextBlock } from "../prompt.js";
+import { buildContextBlock, ROLEPLAY_MODE_INSTRUCTIONS } from "../prompt.js";
 import { promptQueryText, transcriptUserText } from "../prompt-query.js";
 import { deliveryOptions, type RoleplayRuntime } from "../runtime.js";
-import {
-  captionHint,
-  chooseSticker,
-  extractEmotionTag,
-  listEmotions,
-} from "../stickers.js";
+import { captionHint, chooseSticker, extractEmotionTag, listEmotions } from "../stickers.js";
 import { selectWorldbook } from "../worldbook.js";
 
 export function registerRoleplayHooks(
@@ -66,8 +62,7 @@ export function registerRoleplayHooks(
         },
       );
       const excludeCount = Math.max(0, options.memoryExcludeRecent);
-      const excluded =
-        excludeCount === 0 ? [] : recent.slice(-excludeCount).map((row) => row.id);
+      const excluded = excludeCount === 0 ? [] : recent.slice(-excludeCount).map((row) => row.id);
       const memoryDocs = await runtime.memory.loadForPrompt({
         personaId: active.persona.id,
         scope,
@@ -165,7 +160,7 @@ export function registerRoleplayHooks(
                 : null;
             if (
               emotion === null &&
-              runtime.jev !== null &&
+              runtime.emotionJudge !== null &&
               (options.stickerJudge === "jev" || options.stickerJudge === "hybrid")
             ) {
               const emotionHints: Record<string, string> = {};
@@ -173,7 +168,7 @@ export function registerRoleplayHooks(
                 const hint = captionHint(catalog, name);
                 if (hint !== null) emotionHints[name] = hint;
               }
-              const decision = await runtime.jev.judge({
+              const decision = await runtime.emotionJudge.judge({
                 userText: reply.message.text,
                 replyText: tag.text,
                 emotions,
@@ -200,7 +195,11 @@ export function registerRoleplayHooks(
                 emotion = decision.emotion;
               }
             }
-            if (emotion === null && options.stickerJudge === "jev" && runtime.jev === null) {
+            if (
+              emotion === null &&
+              options.stickerJudge === "jev" &&
+              runtime.emotionJudge === null
+            ) {
               emotion = tagEmotion;
             }
             if (emotion !== null) {
@@ -212,10 +211,23 @@ export function registerRoleplayHooks(
             }
           }
         } catch (error) {
-          context.logger.warn(
-            { err: error, personaId: active.persona.id, chatKey: reply.message.chat.chatKey },
-            "Sticker judgement failed; sending text only",
+          const judgeError = error instanceof JudgeError ? error : null;
+          context.logger.error(
+            {
+              err: error,
+              personaId: active.persona.id,
+              chatKey: reply.message.chat.chatKey,
+              judgeMode: options.stickerJudge,
+              endpoint: judgeError?.endpoint ?? options.jevUrl,
+              model: judgeError?.model ?? options.jevModel,
+              code: judgeError?.code ?? null,
+              status: judgeError?.status ?? null,
+              requestId: judgeError?.requestId ?? null,
+              trace: error instanceof Error ? (error.stack ?? null) : null,
+            },
+            "Roleplay sticker selection failed",
           );
+          throw error;
         }
       }
       const segments = planReplyWithSticker(tag.text, deliveryOptions(options), sticker);

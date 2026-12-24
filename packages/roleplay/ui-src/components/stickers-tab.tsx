@@ -1,8 +1,10 @@
+import { api, errorMessage } from "@rp/api/client";
+import { PluginImage } from "@rp/components/plugin-image";
+import { useApiQuery } from "@rp/hooks/use-api-query";
+import { toast } from "@rp/toast";
 import { ImagePlus, LoaderCircle, Pencil, Search, Send, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useDropzone } from "react-dropzone";
-import { toast } from "@rp/toast";
-import { api, errorMessage } from "@rp/api/client";
 import type { RoleplayPersonaSummary, RoleplayStickerFile, RoleplayStickerSet } from "@/api/types";
 import { ConfirmDelete } from "@/components/common/confirm-delete";
 import { ErrorState, LoadingState } from "@/components/common/data-state";
@@ -25,10 +27,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useApiQuery } from "@rp/hooks/use-api-query";
 import { formatDate } from "@/lib/utils";
 import { EmptyHint, Field, SizeBadge, StickerImage } from "./shared";
-import { PluginImage } from "@rp/components/plugin-image";
 
 export function StickersTab({ initialPersonaId }: { initialPersonaId?: string | null }) {
   const personas = useApiQuery<{ personas: RoleplayPersonaSummary[] }>(

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import {
   deletePersona,
@@ -16,12 +16,12 @@ import {
 import {
   AdminHttpError,
   type AdminRoute,
-  type RoleplayAdminDeps,
-  MAX_CARD_BYTES,
   listPersonaSummaries,
+  MAX_CARD_BYTES,
   mimeForExtension,
   param,
   personaDetail,
+  type RoleplayAdminDeps,
   readForm,
   readJson,
   requirePersona,
@@ -148,11 +148,7 @@ export function registerPersonaRoutes(route: AdminRoute, deps: RoleplayAdminDeps
     const persona = await requirePersona(deps, param(context, "id"));
     const text = context.query.get("text")?.trim() ?? "";
     if (text.length === 0) throw new AdminHttpError(400, "missing_text", "请提供要检查的文本。");
-    const recent = deps.transcript.recent(
-      persona.id,
-      deps.options.worldbookScanDepth,
-      persona.id,
-    );
+    const recent = deps.transcript.recent(persona.id, deps.options.worldbookScanDepth, persona.id);
     const trace = selectWorldbookDetailed(
       await deps.worldbookFor(persona),
       { currentText: text, recentTexts: recent.map((row) => row.text) },
