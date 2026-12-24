@@ -28,20 +28,32 @@ const THEME_TOKENS = [
   "--popover",
   "--popover-foreground",
   "--primary",
+  "--primary-hover",
   "--primary-foreground",
+  "--accent",
+  "--accent-foreground",
   "--secondary",
   "--secondary-foreground",
   "--muted",
   "--muted-foreground",
-  "--accent",
-  "--accent-foreground",
   "--destructive",
+  "--success",
+  "--warning",
+  "--info",
   "--border",
   "--input",
   "--ring",
   "--radius",
+  "--radius-sm",
+  "--radius-md",
+  "--radius-lg",
+  "--radius-xl",
+  "--radius-2xl",
   "--font-sans",
   "--font-mono",
+  "--shadow-card",
+  "--shadow-soft",
+  "--shadow-primary",
 ];
 
 type FrameState = "connecting" | "ready" | "timeout";
@@ -91,7 +103,7 @@ export function PluginFramePage() {
   );
 
   const finishConfirm = useCallback((confirmed: boolean) => {
-    setConfirmState((current) => {
+    setConfirmState((current: ConfirmState | null): ConfirmState | null => {
       current?.resolve(confirmed);
       return null;
     });
@@ -140,19 +152,21 @@ export function PluginFramePage() {
   if (descriptor.loading && descriptor.data === null) return <LoadingState rows={6} />;
   if (descriptor.error !== null && descriptor.data === null) {
     return (
-      <ErrorState
-        message={descriptor.error}
-        action={
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => void descriptor.refresh()}>
-              重试
-            </Button>
-            <Button size="sm" variant="outline" asChild>
-              <Link to="/plugins">返回插件页</Link>
-            </Button>
-          </div>
-        }
-      />
+      <div className="p-4 md:p-6">
+        <ErrorState
+          message={descriptor.error}
+          action={
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => void descriptor.refresh()}>
+                重试
+              </Button>
+              <Button size="sm" variant="outline" asChild>
+                <Link to="/plugins">返回插件管理</Link>
+              </Button>
+            </div>
+          }
+        />
+      </div>
     );
   }
   if (descriptor.data === null) return null;
@@ -163,26 +177,28 @@ export function PluginFramePage() {
   };
 
   return (
-    <div className="relative -m-4 flex min-h-0 flex-1 md:-m-6 lg:-m-8">
+    <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       {frameState !== "ready" && (
-        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-background/80 p-6 text-center backdrop-blur-sm">
+        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-background/75 p-6 text-center backdrop-blur-md">
           {frameState === "connecting" ? (
             <>
-              <LoaderCircle className="size-5 animate-spin text-muted-foreground" />
-              <p className="text-sm text-muted-foreground">正在连接插件 bridge…</p>
+              <LoaderCircle className="size-5 animate-spin text-primary" aria-hidden="true" />
+              <p className="text-sm text-muted-foreground" role="status">
+                正在连接插件…
+              </p>
             </>
           ) : (
             <>
-              <p className="text-sm font-medium">插件页面没有响应 bridge</p>
-              <p className="max-w-md text-sm text-muted-foreground">
-                页面可能加载失败、包含脚本错误，或者没有使用 @opencode-qq/plugin-ui。
+              <p className="text-sm font-medium">插件页面没有响应</p>
+              <p className="max-w-md text-xs leading-5 text-muted-foreground">
+                页面可能加载失败或脚本出错，请重新加载后再试。
               </p>
               <div className="flex gap-2">
                 <Button size="sm" variant="outline" onClick={reload}>
                   <RefreshCw /> 重新加载
                 </Button>
                 <Button size="sm" variant="ghost" asChild>
-                  <Link to="/plugins">返回插件页</Link>
+                  <Link to="/plugins">返回插件管理</Link>
                 </Button>
               </div>
             </>
@@ -201,7 +217,7 @@ export function PluginFramePage() {
         sandbox="allow-scripts allow-forms allow-downloads"
         referrerPolicy="no-referrer"
         allow="clipboard-write"
-        className="h-full min-h-[32rem] w-full border-0 bg-background"
+        className="h-full min-h-0 w-full flex-1 border-0 bg-transparent"
       />
 
       <AlertDialog

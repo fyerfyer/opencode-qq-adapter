@@ -114,7 +114,8 @@ export const api = {
       method: "POST",
       body: { currentPassword, newPassword },
     }),
-  get: <T>(path: string) => request<T>(path),
+  get: <T>(path: string, options: { signal?: AbortSignal } = {}) =>
+    request<T>(path, { ...(options.signal !== undefined ? { signal: options.signal } : {}) }),
   post: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: "POST", ...(body !== undefined ? { body } : {}) }),
   upload: <T>(path: string, form: FormData) => request<T>(path, { method: "POST", body: form }),

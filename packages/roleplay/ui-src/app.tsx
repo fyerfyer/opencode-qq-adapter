@@ -17,7 +17,7 @@ import {
 import { useEffect, useState } from "react";
 import type { RoleplaySummary } from "@/api/types";
 import { ErrorState, LoadingState } from "@/components/common/data-state";
-import { PageHeader } from "@/components/common/page-header";
+import { Metric } from "@/components/common/metric";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -57,22 +57,25 @@ export function RoleplayPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Roleplay"
-        description="角色卡、世界书、表情包、Markdown 记忆和 QQ 会话绑定。"
-        actions={
-          <div className="flex items-center gap-2">
-            <Badge variant="outline">iframe bridge</Badge>
-            <Button variant="outline" size="sm" onClick={() => void summary.refresh(true)}>
-              <RefreshCw /> 刷新
-            </Button>
-          </div>
-        }
-      />
+    <div className="mx-auto w-full max-w-[1500px] space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs leading-5 text-muted-foreground">
+          角色卡、世界书、表情包、Markdown 记忆和 QQ 会话绑定。
+        </p>
+        <div className="flex items-center gap-2">
+          {summary.data !== null && (
+            <Badge variant="outline">
+              {summary.data.personas.total} 角色 · {summary.data.bindings.total} 绑定
+            </Badge>
+          )}
+          <Button variant="outline" size="sm" onClick={() => void summary.refresh(true)}>
+            <RefreshCw /> 刷新
+          </Button>
+        </div>
+      </div>
 
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="flex-wrap">
+        <TabsList>
           <TabsTrigger value="overview">概览</TabsTrigger>
           <TabsTrigger value="personas">角色</TabsTrigger>
           <TabsTrigger value="stickers">表情包</TabsTrigger>
@@ -142,52 +145,65 @@ function OverviewTab({
   const data = summary.data;
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
+      {summary.error !== null && (
+        <p
+          role="alert"
+          className="rounded-xl border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
+        >
+          刷新失败：{summary.error}（当前显示上次成功的数据）
+        </p>
+      )}
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Metric
           label="角色"
           value={data.personas.total}
-          hint="Character Card 目录"
+          hint="角色卡目录"
           icon={<Users />}
           onClick={() => onOpen("personas")}
         />
-        <StatCard
+        <Metric
           label="表情"
           value={data.stickers.total}
           hint={`角色 ${data.stickers.personas.length} 组 · 全局 ${data.stickers.global.count} 张`}
           icon={<ImageIcon />}
           onClick={() => onOpen("stickers")}
         />
-        <StatCard
-          label="记忆 scope"
+        <Metric
+          label="记忆"
           value={data.memory.scopes}
-          hint="private / group / per-user"
+          hint="按角色与会话隔离"
           icon={<MemoryStick />}
           onClick={() => onOpen("memory")}
         />
-        <StatCard
-          label="绑定"
-          value={data.bindings.total}
-          hint="QQ chatKey → persona"
-          icon={<Link2 />}
-        />
+        <Metric label="绑定" value={data.bindings.total} hint="QQ 会话 → 角色" icon={<Link2 />} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
+        <Card density="compact">
           <CardHeader>
             <CardTitle>诊断</CardTitle>
             <CardDescription>目录和密钥检查。</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-2">
+          <CardContent className="space-y-1.5">
             {data.checks.map((check) => (
-              <div key={check.id} className="flex items-start gap-2 rounded-lg border p-2 text-xs">
+              <div
+                key={check.id}
+                className="flex items-start gap-2 rounded-xl border border-border/60 bg-card/40 p-2 text-xs"
+              >
                 {check.ok ? (
-                  <CheckCircle2 className="mt-0.5 size-4 text-emerald-600" />
+                  <CheckCircle2
+                    className="mt-0.5 size-4 shrink-0 text-[var(--success)]"
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <XCircle className="mt-0.5 size-4 text-destructive" />
+                  <XCircle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
                 )}
                 <div className="min-w-0">
-                  <p className="font-medium">{check.label}</p>
+                  <p className="font-medium">
+                    {check.label}
+                    <span className="sr-only">{check.ok ? "（正常）" : "（异常）"}</span>
+                  </p>
                   <p className="truncate text-muted-foreground">{check.detail}</p>
                 </div>
               </div>
@@ -195,12 +211,12 @@ function OverviewTab({
           </CardContent>
         </Card>
 
-        <Card>
+        <Card density="compact">
           <CardHeader>
             <CardTitle>运行信息</CardTitle>
             <CardDescription>当前插件解析后的路径和模式。</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-2 text-xs">
+          <CardContent className="space-y-1.5 text-xs">
             <InfoRow label="Personas" value={data.paths.personas} />
             <InfoRow label="Stickers" value={data.paths.stickers} />
             <InfoRow label="Memory" value={data.paths.memory} />
@@ -215,14 +231,14 @@ function OverviewTab({
         </Card>
       </div>
 
-      <Card>
+      <Card density="compact">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <BookOpen className="size-4" /> 快速开始
+            <BookOpen className="size-4 text-primary" /> 快速开始
           </CardTitle>
           <CardDescription>第一次使用 Roleplay 的最短路径。</CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-3 text-sm md:grid-cols-3">
+        <CardContent className="grid gap-2.5 text-sm md:grid-cols-3">
           <Step index={1} title="导入角色卡" description="在「角色」页上传 CCv2/V3 JSON 或 PNG。" />
           <Step
             index={2}
@@ -240,48 +256,13 @@ function OverviewTab({
   );
 }
 
-function StatCard({
-  label,
-  value,
-  hint,
-  icon,
-  onClick,
-}: {
-  label: string;
-  value: number;
-  hint: string;
-  icon: React.ReactNode;
-  onClick?: () => void;
-}) {
-  const content = (
-    <Card
-      className={onClick === undefined ? "" : "cursor-pointer transition-colors hover:bg-muted/30"}
-    >
-      <CardContent className="flex items-center gap-4 p-5">
-        <div className="rounded-lg border bg-muted/40 p-2.5 text-muted-foreground [&>svg]:size-4">
-          {icon}
-        </div>
-        <div>
-          <p className="text-xs text-muted-foreground">{label}</p>
-          <p className="text-2xl font-semibold">{value}</p>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">{hint}</p>
-        </div>
-      </CardContent>
-    </Card>
-  );
-  if (onClick === undefined) return content;
-  return (
-    <button type="button" className="text-left" onClick={onClick}>
-      {content}
-    </button>
-  );
-}
-
 function InfoRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex gap-2">
       <span className="w-20 shrink-0 text-muted-foreground">{label}</span>
-      <span className="truncate font-mono">{value}</span>
+      <span className="truncate font-mono" title={value}>
+        {value}
+      </span>
     </div>
   );
 }
@@ -296,14 +277,14 @@ function Step({
   description: string;
 }) {
   return (
-    <div className="rounded-lg border p-3">
+    <div className="rounded-xl border border-border/60 bg-card/40 p-3">
       <div className="flex items-center gap-2">
-        <span className="flex size-6 items-center justify-center rounded-full border text-xs font-semibold">
+        <span className="flex size-5 items-center justify-center rounded-full bg-primary/12 text-[11px] font-semibold text-primary">
           {index}
         </span>
         <p className="font-medium">{title}</p>
       </div>
-      <p className="mt-2 text-xs leading-5 text-muted-foreground">{description}</p>
+      <p className="mt-1.5 text-xs leading-5 text-muted-foreground">{description}</p>
     </div>
   );
 }

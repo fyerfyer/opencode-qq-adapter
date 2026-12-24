@@ -128,9 +128,9 @@ export function UninstallDialog({
 
   const codeDescription =
     plugin?.managed === true
-      ? `WebUI 托管插件：卸载会从 YAML 移除 plugins.${plugin.id}，并删除 .managed/${plugin.id} 代码目录。`
+      ? `管理台托管插件：卸载会从 YAML 移除 plugins.${plugin.id}，并删除 .managed/${plugin.id} 代码目录。`
       : plugin?.sourceKind === "package"
-        ? `npm 包插件：卸载只会从 YAML 移除 plugins.${plugin?.id ?? ""}，不会删除已安装的 npm 包。`
+        ? `包安装插件：卸载只会从 YAML 移除 plugins.${plugin?.id ?? ""}，不会删除已经安装的包。`
         : `本地目录插件：卸载只会从 YAML 移除 plugins.${plugin?.id ?? ""}，不会删除磁盘上的代码目录。`;
 
   return (

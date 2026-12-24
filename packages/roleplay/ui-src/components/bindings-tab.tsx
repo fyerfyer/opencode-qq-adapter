@@ -69,7 +69,7 @@ export function BindingsTab() {
       <Card>
         <CardHeader>
           <CardTitle>当前绑定</CardTitle>
-          <CardDescription>群聊 shared 模式下管理命令仅限 owner/admin。</CardDescription>
+          <CardDescription>群聊共享模式下管理命令仅限 owner / admin。</CardDescription>
         </CardHeader>
         <CardContent>
           {(data?.bindings.length ?? 0) === 0 ? (
@@ -119,6 +119,8 @@ export function BindingsTab() {
                           <Button
                             variant="ghost"
                             size="icon-sm"
+                            aria-label={`删除绑定 ${binding.chatKey}`}
+                            title={`删除绑定 ${binding.chatKey}`}
                             className="text-muted-foreground hover:text-destructive"
                           >
                             <Trash2 />

@@ -1,20 +1,22 @@
 import { AlertTriangle, CheckCircle2, LoaderCircle, PlugZap, RefreshCw } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/api/client";
 import type { ConnectionSaveResult, ConnectionsSnapshot } from "@/api/types";
-import { ErrorState, LoadingState } from "@/components/common/data-state";
-import { StatusDot } from "@/components/common/status-dot";
+import { ErrorState, LoadingState, StaleQueryBanner } from "@/components/common/data-state";
+import { StatusBadge } from "@/components/common/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useApiQuery } from "@/hooks/use-api-query";
+import { useApiInvalidate, useApiQuery } from "@/hooks/use-api-query";
 import { cn, formatDate } from "@/lib/utils";
 
 export function ConnectionsSettings() {
-  const connections = useApiQuery<ConnectionsSnapshot>("/connections", { intervalMs: 15_000 });
+  const query = useApiQuery<ConnectionsSnapshot>("/connections", { intervalMs: 15_000 });
+  const invalidate = useApiInvalidate();
+  const connections = query;
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
   const [napcatBusy, setNapcatBusy] = useState(false);
@@ -30,7 +32,7 @@ export function ConnectionsSettings() {
 
   const napcat = connections.data?.napcat;
   const status = napcat?.status;
-  const tone =
+  const statusTone =
     status === undefined || !status.connected
       ? "error"
       : status.loginOk === false
@@ -59,7 +61,7 @@ export function ConnectionsSettings() {
       });
       setNapcatResult(result);
       setToken("");
-      await connections.refresh(true);
+      await invalidate(["/connections", "/overview", "/config", "/meta", "/audit"]);
       toast.success("NapCat 连接配置已保存；需要重启 bridge 后生效");
     } catch (caught) {
       toast.error(errorMessage(caught));
@@ -85,33 +87,34 @@ export function ConnectionsSettings() {
 
   return (
     <div className="space-y-4">
+      <StaleQueryBanner query={connections} label="连接状态可能已过期" />
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-sm font-medium">外部连接与密钥</p>
-          <p className="mt-1 text-xs text-muted-foreground">
+          <p className="mt-0.5 text-xs text-muted-foreground">
             密钥只写入 <span className="font-mono">{connections.data.envPath ?? ".env"}</span>
             ，不会返回明文，也不会写入 YAML。
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => void connections.refresh()}>
-          <RefreshCw /> 刷新状态
+          <RefreshCw className={connections.fetching ? "animate-spin" : undefined} /> 刷新状态
         </Button>
       </div>
 
-      <Card>
+      <Card density="compact">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <PlugZap className="size-4" /> NapCat
+            <PlugZap className="size-4 text-primary" /> NapCat
           </CardTitle>
           <CardDescription>
-            连接状态每 15 秒刷新；保存 URL/Token 后需要重启 bridge。
+            连接状态每 15 秒刷新；保存 URL / Token 后需要重启 bridge。
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid gap-3 rounded-lg border bg-muted/20 p-3 sm:grid-cols-2">
+          <div className="grid gap-3 rounded-xl border border-border/70 bg-card/40 p-3 sm:grid-cols-2">
             <div className="flex items-center gap-2">
-              <StatusDot tone={tone} pulse={status?.connected === true} />
-              <span className="text-sm font-medium">{statusLabel}</span>
+              <StatusBadge tone={statusTone} label={statusLabel} />
             </div>
             <Info
               label="Bot QQ"
@@ -142,21 +145,23 @@ export function ConnectionsSettings() {
               <AlertTitle>QQ 登录态可能已失效</AlertTitle>
               <AlertDescription>
                 WebSocket 仍连接，但 NapCat 的 get_login_info 失败。bridge 会自动重连
-                WebSocket，但无法自动完成 QQ 登录； 请到 NapCat WebUI
-                扫码或使用快速登录。保活只负责进程/连接，不代替 QQ 认证。
+                WebSocket，但无法自动完成 QQ 登录；请到 NapCat WebUI 扫码或使用快速登录。
               </AlertDescription>
             </Alert>
           ) : (
             <p className="text-xs leading-5 text-muted-foreground">
               Docker Compose 已配置 <span className="font-mono">restart: unless-stopped</span>
-              ，bridge 也应使用 systemd/tmux 保持运行。QQ
-              会话失效时仍需要手动扫码，自动重启不会绕过登录。
+              ，bridge 也应使用 systemd / tmux 保持运行。QQ 会话失效时仍需要手动扫码。
             </p>
           )}
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="WebSocket URL">
+            <div>
+              <Label htmlFor="napcat-url" className="mb-1.5 block text-xs text-muted-foreground">
+                WebSocket URL
+              </Label>
               <Input
+                id="napcat-url"
                 value={url}
                 onChange={(event) => setUrl(event.target.value)}
                 placeholder="ws://127.0.0.1:3001"
@@ -164,9 +169,13 @@ export function ConnectionsSettings() {
                 spellCheck={false}
                 className="font-mono text-xs"
               />
-            </Field>
-            <Field label="Access Token">
+            </div>
+            <div>
+              <Label htmlFor="napcat-token" className="mb-1.5 block text-xs text-muted-foreground">
+                Access Token
+              </Label>
               <Input
+                id="napcat-token"
                 type="password"
                 value={token}
                 onChange={(event) => setToken(event.target.value)}
@@ -178,7 +187,7 @@ export function ConnectionsSettings() {
                 aria-label="NapCat Access Token"
                 autoComplete="new-password"
               />
-            </Field>
+            </div>
           </div>
 
           <ResultAlert result={napcatResult} />
@@ -197,33 +206,11 @@ export function ConnectionsSettings() {
   );
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div>
-      <Label className="mb-2 block text-xs text-muted-foreground">{label}</Label>
-      {children}
-    </div>
-  );
-}
-
-function Info({
-  label,
-  value,
-  className,
-  wrap = false,
-}: {
-  label: string;
-  value: string;
-  className?: string;
-  wrap?: boolean;
-}) {
+function Info({ label, value, className }: { label: string; value: string; className?: string }) {
   return (
     <div className="min-w-0">
       <p className="text-[11px] text-muted-foreground">{label}</p>
-      <p
-        className={cn("mt-0.5 font-mono text-xs", wrap ? "break-all" : "truncate", className)}
-        title={value}
-      >
+      <p className={cn("mt-0.5 truncate font-mono text-xs", className)} title={value}>
         {value}
       </p>
     </div>
@@ -237,7 +224,7 @@ function ResultAlert({ result }: { result: ConnectionSaveResult | null }) {
     <Alert variant={ok ? "default" : "destructive"}>
       {ok ? <CheckCircle2 /> : <AlertTriangle />}
       <AlertTitle>{ok ? "已保存" : "已保存，但部分操作失败"}</AlertTitle>
-      <AlertDescription className="space-y-1">
+      <AlertDescription className="space-y-1 text-xs">
         {result.restartRequired.length > 0 && (
           <p>需要重启 bridge：{result.restartRequired.join(", ")}</p>
         )}

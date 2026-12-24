@@ -115,9 +115,9 @@ function InstallResultView({
         `/plugins/${encodeURIComponent(result.plugin.id)}/${encodeURIComponent(page.id)}`);
   const sourceLabel =
     result.install?.managed === true
-      ? "WebUI 托管"
+      ? "管理台托管"
       : result.install?.sourceKind === "package"
-        ? "npm 包"
+        ? "包安装"
         : "本地目录";
 
   return (
@@ -372,7 +372,7 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
         <DialogHeader>
           <DialogTitle>安装插件</DialogTitle>
           <DialogDescription>
-            上传一个自包含 ZIP，或注册本地插件目录。插件代码会以 bridge 进程权限运行，没有沙箱。
+            上传一个自包含 ZIP，或注册本地插件目录。插件代码以主进程权限运行，没有沙箱。
           </DialogDescription>
         </DialogHeader>
 

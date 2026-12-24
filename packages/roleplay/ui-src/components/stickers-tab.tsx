@@ -198,6 +198,7 @@ export function StickersTab({ initialPersonaId }: { initialPersonaId?: string | 
                     variant="ghost"
                     size="icon-sm"
                     title="重命名情绪"
+                    aria-label={`重命名情绪 ${groupEmotion}`}
                     onClick={() => setRenameEmotion(groupEmotion)}
                   >
                     <Pencil />
@@ -235,6 +236,8 @@ export function StickersTab({ initialPersonaId }: { initialPersonaId?: string | 
                           <Button
                             variant="ghost"
                             size="icon-sm"
+                            aria-label={`删除表情 ${file.name}`}
+                            title={`删除表情 ${file.name}`}
                             className="text-muted-foreground hover:text-destructive"
                           >
                             <Trash2 />

@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
   type ReactNode,
@@ -21,14 +22,16 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [status, setStatus] = useState<AuthContextValue["status"]>("loading");
   const [session, setSession] = useState<SessionInfo | null>(null);
 
   const clear = useCallback(() => {
     setCsrfToken(null);
+    queryClient.clear();
     setSession(null);
     setStatus("anonymous");
-  }, []);
+  }, [queryClient]);
 
   const refresh = useCallback(async () => {
     try {

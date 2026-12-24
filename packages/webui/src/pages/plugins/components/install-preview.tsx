@@ -98,17 +98,17 @@ function existingMessage(
     if (!existing.managed) {
       return {
         blocking: true,
-        message: "该 ID 已被本地目录/npm 包占用，ZIP 安装会被拒绝。请先在 YAML/外部流程处理。",
+        message: "该 ID 已被本地目录或包安装占用，ZIP 安装会被拒绝。请先在 YAML 或外部流程处理。",
       };
     }
     return { blocking: false, message: updateMessage(existing, preview.manifest.version) };
   }
 
   if (existing.managed) {
-    return { blocking: true, message: "该 ID 由 WebUI 托管，本地目录注册会被拒绝。" };
+    return { blocking: true, message: "该 ID 由管理台托管，本地目录注册会被拒绝。" };
   }
   if (existing.sourceKind === "package") {
-    return { blocking: true, message: "该 ID 当前由 npm 包提供，本地目录注册会被拒绝。" };
+    return { blocking: true, message: "该 ID 当前由包安装提供，本地目录注册会被拒绝。" };
   }
   return { blocking: false, message: localPathMessage(existing, preview.manifest.version) };
 }
@@ -145,7 +145,7 @@ export function InstallPreview({
             <p className="text-base font-medium">{preview.manifest.name}</p>
             <Badge variant="outline">v{preview.manifest.version}</Badge>
             <Badge variant="secondary">API {preview.manifest.apiVersion}</Badge>
-            {preview.manifest.ui !== null ? <Badge variant="outline">iframe UI</Badge> : null}
+            {preview.manifest.ui !== null ? <Badge variant="outline">插件页面</Badge> : null}
           </div>
           <p className="text-sm text-muted-foreground">
             {preview.manifest.description ?? "插件未提供描述。"}
@@ -235,11 +235,11 @@ export function InstallPreview({
 
       <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs leading-5 text-destructive">
         <p className="flex items-center gap-1.5 font-medium">
-          <ShieldAlert className="size-4" /> 插件代码会以 bridge 进程权限运行，没有沙箱。
+          <ShieldAlert className="size-4" /> 插件代码以主进程权限运行，没有沙箱。
         </p>
         <p className="mt-1">
-          只安装你信任的代码。插件包必须自包含：WebUI 不执行 npm
-          install、构建或安装脚本，运行时依赖需自行 bundle。
+          只安装你信任的代码。插件包必须自包含：安装器不执行 npm
+          install、构建或安装脚本，运行时依赖需自行打包。
         </p>
       </div>
 

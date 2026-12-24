@@ -1,14 +1,20 @@
-import { FolderGit2, Plus, RefreshCw, Settings2, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Copy, FolderGit2, Pencil, Plus, RefreshCw, Search, Star, Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/api/client";
-import type { AccessSnapshot, ProjectRecord } from "@/api/types";
+import type { AccessSnapshot, MetaInfo, ProjectRecord } from "@/api/types";
 import { ConfirmDelete } from "@/components/common/confirm-delete";
-import { EmptyState, ErrorState, LoadingState } from "@/components/common/data-state";
+import {
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  StaleQueryBanner,
+} from "@/components/common/data-state";
+import { IconTooltipButton } from "@/components/common/icon-tooltip";
 import { PageHeader } from "@/components/common/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -28,19 +34,23 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { useApiQuery } from "@/hooks/use-api-query";
+import { useApiInvalidate, useApiQuery } from "@/hooks/use-api-query";
 
 export function ProjectsPage() {
-  const { data, error, loading, refresh } = useApiQuery<AccessSnapshot>("/access");
+  const query = useApiQuery<AccessSnapshot>("/access");
+  const meta = useApiQuery<MetaInfo>("/meta");
+  const invalidate = useApiInvalidate();
+  const { data, error, loading, refresh } = query;
   const [dialog, setDialog] = useState<ProjectRecord | "new" | null>(null);
   const [showHidden, setShowHidden] = useState(false);
+  const [keyword, setKeyword] = useState("");
 
   const save = async (path: string, body: unknown) => {
     try {
       await api.put(path, body, data?.configHash ?? undefined);
       toast.success("项目配置已保存");
       setDialog(null);
-      await refresh(true);
+      await invalidate(["/access", "/meta", "/overview", "/audit"]);
     } catch (caught) {
       toast.error(errorMessage(caught));
     }
@@ -48,9 +58,23 @@ export function ProjectsPage() {
 
   const remove = async (id: string) => {
     try {
-      await api.delete(`/projects/${id}`, data?.configHash ?? undefined);
+      await api.delete(`/projects/${encodeURIComponent(id)}`, data?.configHash ?? undefined);
       toast.success("项目已删除");
-      await refresh(true);
+      await invalidate(["/access", "/meta", "/overview", "/audit"]);
+    } catch (caught) {
+      toast.error(errorMessage(caught));
+    }
+  };
+
+  const setDefaultProject = async (id: string, isDefault: boolean) => {
+    try {
+      await api.put(
+        "/settings/default-project",
+        { projectId: isDefault ? null : id },
+        data?.configHash ?? undefined,
+      );
+      toast.success(isDefault ? `已取消默认项目 ${id}` : `已将 ${id} 设为默认项目`);
+      await invalidate(["/access", "/meta", "/overview", "/audit"]);
     } catch (caught) {
       toast.error(errorMessage(caught));
     }
@@ -63,8 +87,7 @@ export function ProjectsPage() {
         message={error}
         action={
           <Button size="sm" onClick={() => void refresh()}>
-            <RefreshCw />
-            重试
+            <RefreshCw /> 重试
           </Button>
         }
       />
@@ -74,20 +97,19 @@ export function ProjectsPage() {
 
   const visible = data.projects.filter((project) => !project.hidden);
   const internal = data.projects.filter((project) => project.hidden);
-  const projects = showHidden ? data.projects : visible;
   const authorizedUsers = data.users.filter(
     (user) => user.projects.includes("*") || user.projects.some((id) => !isHidden(id, data)),
   );
+  const defaultProject = meta.data?.defaultProject ?? null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
-        title="项目"
-        description="注册可供 QQ 成员使用的项目目录。成员能访问哪些项目在「成员」页配置；工具写入权限由 OpenCode agent 配置控制。"
+        description={`注册可供 QQ 成员使用的项目目录。可见项目 ${visible.length} · 内部项目 ${internal.length} · 已授权成员 ${authorizedUsers.length}。`}
         actions={
           <>
             <Button variant="outline" size="sm" onClick={() => void refresh()}>
-              <RefreshCw /> 刷新
+              <RefreshCw className={query.fetching ? "animate-spin" : undefined} /> 刷新
             </Button>
             <Button size="sm" onClick={() => setDialog("new")}>
               <Plus /> 添加项目
@@ -96,113 +118,46 @@ export function ProjectsPage() {
         }
       />
 
-      <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-3">
-          <div>
-            <CardTitle>已注册项目</CardTitle>
-            <CardDescription>
-              路径必须在 security.allowed_roots 内，且启动时目录必须存在。
-            </CardDescription>
-          </div>
-          {internal.length > 0 && (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Switch
-                checked={showHidden}
-                onCheckedChange={setShowHidden}
-                aria-label="显示内部项目"
-              />
-              显示内部项目（{internal.length}）
-            </div>
-          )}
-        </CardHeader>
-        <CardContent>
-          {projects.length === 0 ? (
-            <EmptyState
-              title="还没有项目"
-              description="至少注册一个项目后，QQ 成员才能开始工作。"
-              icon={<FolderGit2 />}
-              action={
-                <Button size="sm" onClick={() => setDialog("new")}>
-                  <Plus />
-                  添加项目
-                </Button>
-              }
+      <StaleQueryBanner query={query} label="项目与成员数据可能已过期" />
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative w-full max-w-xs">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={keyword}
+            onChange={(event) => setKeyword(event.target.value)}
+            placeholder="搜索项目 ID、路径或描述"
+            aria-label="搜索项目"
+            className="pl-9"
+          />
+        </div>
+        {internal.length > 0 && (
+          <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card/55 px-3 py-1.5 text-xs text-muted-foreground backdrop-blur-xl">
+            <Switch
+              checked={showHidden}
+              onCheckedChange={setShowHidden}
+              aria-label="显示内部项目"
             />
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>ID</TableHead>
-                  <TableHead>路径</TableHead>
-                  <TableHead>Agent / Model</TableHead>
-                  <TableHead className="text-right">操作</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {projects.map((project) => (
-                  <TableRow key={project.id}>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium">{project.id}</span>
-                        {project.hidden && <Badge variant="outline">内部</Badge>}
-                        {project.managed_by !== undefined && (
-                          <Badge variant="secondary" className="font-mono text-[10px]">
-                            {project.managed_by}
-                          </Badge>
-                        )}
-                      </div>
-                      {project.description !== undefined && (
-                        <div className="max-w-48 truncate text-xs text-muted-foreground">
-                          {project.description}
-                        </div>
-                      )}
-                    </TableCell>
-                    <TableCell className="max-w-72">
-                      <code
-                        className="block truncate rounded bg-muted px-1.5 py-0.5 text-xs"
-                        title={project.path}
-                      >
-                        {project.path}
-                      </code>
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      <div>{project.agent ?? "默认 agent"}</div>
-                      <div>{project.model ?? "默认 model"}</div>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex justify-end gap-1">
-                        <Button variant="ghost" size="icon-sm" onClick={() => setDialog(project)}>
-                          <Settings2 />
-                        </Button>
-                        <ConfirmDelete
-                          title={`删除项目 ${project.id}？`}
-                          description="成员配置中对它的引用会阻止保存并返回校验错误。"
-                          onConfirm={() => remove(project.id)}
-                          trigger={
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              className="text-muted-foreground hover:text-destructive"
-                            >
-                              <Trash2 />
-                            </Button>
-                          }
-                        />
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
+            显示内部项目（{internal.length}）
+          </div>
+        )}
+      </div>
+
+      <Card density="compact">
+        <CardContent className="px-2">
+          <ProjectsTable
+            projects={data.projects}
+            showHidden={showHidden}
+            keyword={keyword}
+            defaultProject={defaultProject}
+            onEdit={setDialog}
+            onDelete={remove}
+            onToggleDefault={(project) =>
+              void setDefaultProject(project.id, project.id === defaultProject)
+            }
+          />
         </CardContent>
       </Card>
-
-      <div className="grid gap-4 md:grid-cols-3">
-        <Metric label="可见项目" value={visible.length} />
-        <Metric label="内部项目" value={internal.length} />
-        <Metric label="被授权成员" value={authorizedUsers.length} />
-      </div>
 
       {dialog !== null && (
         <ProjectDialog
@@ -210,12 +165,174 @@ export function ProjectsPage() {
           project={dialog === "new" ? undefined : dialog}
           onClose={() => setDialog(null)}
           onSave={(projectId, body) =>
-            save(`/projects/${dialog === "new" ? projectId : dialog.id}`, body)
+            save(`/projects/${encodeURIComponent(dialog === "new" ? projectId : dialog.id)}`, body)
           }
         />
       )}
     </div>
   );
+}
+
+function ProjectsTable({
+  projects,
+  showHidden,
+  keyword,
+  defaultProject,
+  onEdit,
+  onDelete,
+  onToggleDefault,
+}: {
+  projects: ProjectRecord[];
+  showHidden: boolean;
+  keyword: string;
+  defaultProject: string | null;
+  onEdit: (project: ProjectRecord) => void;
+  onDelete: (id: string) => Promise<void>;
+  onToggleDefault: (project: ProjectRecord) => void;
+}) {
+  const filtered = useMemo(() => {
+    const target = keyword.trim().toLowerCase();
+    return projects.filter((project) => {
+      if (!showHidden && project.hidden) return false;
+      if (target.length === 0) return true;
+      return (
+        project.id.toLowerCase().includes(target) ||
+        project.path.toLowerCase().includes(target) ||
+        (project.description ?? "").toLowerCase().includes(target) ||
+        (project.agent ?? "").toLowerCase().includes(target) ||
+        (project.model ?? "").toLowerCase().includes(target)
+      );
+    });
+  }, [projects, keyword, showHidden]);
+
+  if (filtered.length === 0) {
+    return (
+      <EmptyState
+        compact
+        title={keyword.trim().length > 0 ? "没有匹配的项目" : "还没有项目"}
+        description={
+          keyword.trim().length > 0
+            ? "换个关键词，或清空搜索条件。"
+            : "点击右上角「添加项目」注册第一个项目目录。"
+        }
+        icon={<FolderGit2 />}
+      />
+    );
+  }
+
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>ID / 描述</TableHead>
+          <TableHead>路径</TableHead>
+          <TableHead>Agent / Model</TableHead>
+          <TableHead className="text-right">操作</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {filtered.map((project) => {
+          const isDefault = project.id === defaultProject;
+          return (
+            <TableRow key={project.id}>
+              <TableCell>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-medium">{project.id}</span>
+                  {project.hidden && <Badge variant="outline">内部</Badge>}
+                  {isDefault && (
+                    <Badge variant="default" className="gap-1">
+                      <Star className="size-2.5 fill-current" /> 默认
+                    </Badge>
+                  )}
+                  {project.managed_by !== undefined && (
+                    <Badge variant="secondary" className="font-mono text-[10px]">
+                      {project.managed_by}
+                    </Badge>
+                  )}
+                </div>
+                {project.description !== undefined && (
+                  <div className="max-w-56 truncate text-[11px] text-muted-foreground">
+                    {project.description}
+                  </div>
+                )}
+              </TableCell>
+              <TableCell className="max-w-80">
+                <div className="flex items-center gap-1">
+                  <code
+                    className="block max-w-64 truncate rounded-md bg-muted px-2 py-1 font-mono text-[11px]"
+                    title={project.path}
+                  >
+                    {project.path}
+                  </code>
+                  <IconTooltipButton
+                    label={`复制 ${project.id} 路径`}
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => void copyText(project.path)}
+                  >
+                    <Copy />
+                  </IconTooltipButton>
+                </div>
+              </TableCell>
+              <TableCell className="text-xs text-muted-foreground">
+                <div>{project.agent ?? "默认 agent"}</div>
+                <div>{project.model ?? "默认 model"}</div>
+              </TableCell>
+              <TableCell className="text-right">
+                <div className="flex justify-end gap-0.5">
+                  <IconTooltipButton
+                    label={
+                      isDefault ? `取消 ${project.id} 的默认项目` : `将 ${project.id} 设为默认项目`
+                    }
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => onToggleDefault(project)}
+                  >
+                    <Star
+                      className={isDefault ? "fill-current text-[var(--warning)]" : undefined}
+                    />
+                  </IconTooltipButton>
+                  <IconTooltipButton
+                    label={`编辑项目 ${project.id}`}
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => onEdit(project)}
+                  >
+                    <Pencil />
+                  </IconTooltipButton>
+                  <ConfirmDelete
+                    title={`删除项目 ${project.id}？`}
+                    description="成员配置中对它的引用会阻止保存并返回校验错误。"
+                    onConfirm={() => onDelete(project.id)}
+                    trigger={
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`删除项目 ${project.id}`}
+                        title={`删除项目 ${project.id}`}
+                        className="text-muted-foreground hover:text-destructive"
+                      >
+                        <Trash2 />
+                      </Button>
+                    }
+                  />
+                </div>
+              </TableCell>
+            </TableRow>
+          );
+        })}
+      </TableBody>
+    </Table>
+  );
+}
+
+async function copyText(value: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(value);
+    toast.success("路径已复制");
+  } catch {
+    toast.error("复制失败，请手动选择路径");
+  }
 }
 
 function isHidden(id: string, data: AccessSnapshot): boolean {
@@ -253,6 +370,7 @@ function ProjectDialog({
               value={id}
               disabled={project !== undefined}
               placeholder="blog"
+              aria-label="项目 ID"
               onChange={(event) => setId(event.target.value)}
             />
           </Field>
@@ -260,12 +378,14 @@ function ProjectDialog({
             <Input
               value={path}
               placeholder="/home/me/code/blog 或 ../blog"
+              aria-label="项目路径"
               onChange={(event) => setPath(event.target.value)}
             />
           </Field>
           <Field label="描述" className="sm:col-span-2">
             <Input
               value={description}
+              aria-label="描述"
               onChange={(event) => setDescription(event.target.value)}
               placeholder="可选"
             />
@@ -273,6 +393,7 @@ function ProjectDialog({
           <Field label="默认 agent">
             <Input
               value={agent}
+              aria-label="默认 agent"
               onChange={(event) => setAgent(event.target.value)}
               placeholder="qq-code 或留空"
             />
@@ -280,18 +401,19 @@ function ProjectDialog({
           <Field label="默认 model">
             <Input
               value={model}
+              aria-label="默认 model"
               onChange={(event) => setModel(event.target.value)}
               placeholder="provider/model"
             />
           </Field>
-          <div className="flex items-center justify-between rounded-lg border px-3 py-2">
+          <div className="flex items-center justify-between rounded-xl border border-border px-3 py-2 sm:col-span-2">
             <div>
               <p className="text-sm font-medium">内部项目</p>
               <p className="text-xs text-muted-foreground">
                 不显示在成员可选项目中，只允许插件内部切换
               </p>
             </div>
-            <Switch checked={hidden} onCheckedChange={setHidden} />
+            <Switch checked={hidden} aria-label="内部项目" onCheckedChange={setHidden} />
           </div>
         </div>
         <DialogFooter>
@@ -332,16 +454,5 @@ function Field({
       <Label className="mb-2 block text-xs text-muted-foreground">{label}</Label>
       {children}
     </div>
-  );
-}
-
-function Metric({ label, value }: { label: string; value: number }) {
-  return (
-    <Card>
-      <CardContent className="p-4">
-        <p className="text-xs text-muted-foreground">{label}</p>
-        <p className="mt-1 text-2xl font-semibold">{value}</p>
-      </CardContent>
-    </Card>
   );
 }

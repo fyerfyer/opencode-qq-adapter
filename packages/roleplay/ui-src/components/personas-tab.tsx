@@ -342,22 +342,12 @@ function PersonaSheet({
           {error !== null && <ErrorState message={error} />}
           {data !== null && (
             <Tabs defaultValue="card">
-              <TabsList className="flex-wrap rounded-xl bg-muted/60 p-1">
-                <TabsTrigger value="card" className="rounded-lg">
-                  角色卡
-                </TabsTrigger>
-                <TabsTrigger value="notes" className="rounded-lg">
-                  备注
-                </TabsTrigger>
-                <TabsTrigger value="worldbook" className="rounded-lg">
-                  世界书
-                </TabsTrigger>
-                <TabsTrigger value="memory" className="rounded-lg">
-                  记忆
-                </TabsTrigger>
-                <TabsTrigger value="bindings" className="rounded-lg">
-                  绑定
-                </TabsTrigger>
+              <TabsList className="flex-wrap">
+                <TabsTrigger value="card">角色卡</TabsTrigger>
+                <TabsTrigger value="notes">备注</TabsTrigger>
+                <TabsTrigger value="worldbook">世界书</TabsTrigger>
+                <TabsTrigger value="memory">记忆</TabsTrigger>
+                <TabsTrigger value="bindings">绑定</TabsTrigger>
               </TabsList>
 
               <TabsContent value="card" className="mt-4">

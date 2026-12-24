@@ -19,12 +19,14 @@ export function ConfirmDelete({
   onConfirm,
   trigger,
   confirmLabel = "删除",
+  busyLabel,
 }: {
   title: string;
   description: string;
   onConfirm: () => void | Promise<void>;
   trigger?: ReactNode;
   confirmLabel?: string;
+  busyLabel?: string;
 }) {
   return (
     <AlertDialog>
@@ -33,6 +35,7 @@ export function ConfirmDelete({
           <Button
             variant="ghost"
             size="icon-sm"
+            aria-label="删除"
             className="text-muted-foreground hover:text-destructive"
           >
             <Trash2 />
@@ -47,7 +50,7 @@ export function ConfirmDelete({
         <AlertDialogFooter>
           <AlertDialogCancel>取消</AlertDialogCancel>
           <AlertDialogAction variant="destructive" onClick={() => void onConfirm()}>
-            {confirmLabel}
+            {busyLabel ?? confirmLabel}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

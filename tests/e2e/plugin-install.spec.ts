@@ -13,7 +13,7 @@ async function login(page: Page): Promise<void> {
     await password.fill(PASSWORD);
     await page.getByRole("button", { name: "进入管理台" }).click();
   }
-  await expect(page.getByRole("link", { name: "插件" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "插件管理" })).toBeVisible();
 }
 
 function uniquePluginId(prefix: string): string {
@@ -120,7 +120,7 @@ async function finishInstall(dialog: Locator): Promise<void> {
 
 function pluginCard(page: Page, name: string): Locator {
   return page
-    .locator('div.rounded-xl[class*="bg-background/60"]')
+    .locator('[data-slot="plugin-card"]')
     .filter({ has: page.getByRole("button", { name: `${name} 更多操作` }) });
 }
 
@@ -176,7 +176,7 @@ test("managed ZIP install, update, rollback and uninstall", async ({ page }) => 
   const card = pluginCard(page, name);
   await expect(card).toBeVisible();
   await expect(card.getByText("v0.1.0", { exact: true })).toBeVisible();
-  await expect(card.getByText("WebUI 托管", { exact: true })).toBeVisible();
+  await expect(card.getByText("管理台托管", { exact: true })).toBeVisible();
   await expect(card.getByText("已加载", { exact: true })).toBeVisible();
 
   dialog = await openInstallDialog(page);
@@ -290,7 +290,7 @@ test("installed iframe page is served from plugin assets", async ({ page }) => {
       iframe: true,
     }),
   );
-  await expect(dialog.getByText("iframe UI", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("插件页面", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "安装并启用" }).click();
   await expect(dialog.getByText("安装完成，插件已加载")).toBeVisible();
   await dialog.getByRole("link", { name: "查看插件页" }).click();

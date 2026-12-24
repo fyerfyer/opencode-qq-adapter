@@ -371,7 +371,7 @@ function Toggle({
   return (
     <div className="flex items-center justify-between rounded-lg border p-3">
       <span className="text-sm">{label}</span>
-      <Switch checked={checked} onCheckedChange={onChange} />
+      <Switch checked={checked} aria-label={label} onCheckedChange={onChange} />
     </div>
   );
 }
@@ -400,7 +400,11 @@ function WorldbookRow({
             优先级 {entry.priority} · 顺序 {entry.insertionOrder} · {entry.position}
           </span>
           <span className="ml-auto flex items-center gap-1">
-            <Switch checked={entry.enabled} onCheckedChange={onToggle} />
+            <Switch
+              checked={entry.enabled}
+              aria-label={`启用条目 ${entry.name}`}
+              onCheckedChange={onToggle}
+            />
             <Button variant="ghost" size="icon-sm" onClick={onEdit} aria-label="编辑条目">
               <Pencil />
             </Button>

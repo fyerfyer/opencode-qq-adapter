@@ -12,11 +12,8 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: fileURLToPath(new URL("../../dist/admin", import.meta.url)),
-    // dist/admin also contains compiled server code (src/admin). Cleaning the
-    // whole directory here would delete dist/admin/auth.js and friends; the
-    // root build:webui script only removes the hashed asset directory.
-    emptyOutDir: false,
+    outDir: fileURLToPath(new URL("../../dist/webui", import.meta.url)),
+    emptyOutDir: true,
     sourcemap: false,
     // The admin UI is local-only and loaded once per session; keep the build
     // simple instead of introducing fragile manual vendor chunks.

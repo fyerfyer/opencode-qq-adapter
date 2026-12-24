@@ -25,12 +25,19 @@ import type {
   PromptOwner,
   PromptSummary,
 } from "@/api/types";
-import { EmptyState, ErrorState, LoadingState } from "@/components/common/data-state";
+import {
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  StaleBanner,
+  StaleQueryBanner,
+} from "@/components/common/data-state";
 import { PageHeader } from "@/components/common/page-header";
+import { StatusBadge } from "@/components/common/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -44,15 +51,6 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
   Sheet,
   SheetContent,
   SheetDescription,
@@ -62,8 +60,8 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { useApiQuery } from "@/hooks/use-api-query";
-import { formatDate } from "@/lib/utils";
+import { useApiInvalidate, useApiQuery } from "@/hooks/use-api-query";
+import { cn, formatDate } from "@/lib/utils";
 
 const TEMPLATE = `---
 description: QQ remote coding agent
@@ -88,26 +86,14 @@ You are an expert software engineering agent running through a QQ chat.
 const OWNER_GROUPS: Array<{
   owner: PromptOwner;
   label: string;
-  description: string;
 }> = [
-  {
-    owner: "core",
-    label: "核心管理",
-    description: "opencode-qq-adapter 创建的 agent，可直接编辑并保留版本备份。",
-  },
-  {
-    owner: "plugin",
-    label: "旧版插件 Agent",
-    description: "旧版本插件安装的 Agent；仅为兼容保留，默认只读，可高级覆盖接管。",
-  },
-  {
-    owner: "user",
-    label: "其他 Agents",
-    description: "你自己或其他工具创建的 OpenCode agent。",
-  },
+  { owner: "core", label: "核心" },
+  { owner: "plugin", label: "插件托管" },
+  { owner: "user", label: "其他 Agents" },
 ];
 
 export function AgentsPage() {
+  const invalidate = useApiInvalidate();
   const list = useApiQuery<{ root: string; prompts: PromptSummary[] }>("/prompts");
   const models = useApiQuery<{ models: AgentModelRecord[] }>("/models");
   const overview = useApiQuery<Overview>("/overview", { intervalMs: 15_000 });
@@ -122,6 +108,7 @@ export function AgentsPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
   const [override, setOverride] = useState(false);
+  const [filter, setFilter] = useState("");
   const prompt = useApiQuery<PromptFile>(
     selectedName === null ? null : `/prompts/${encodeURIComponent(selectedName)}`,
   );
@@ -149,14 +136,21 @@ export function AgentsPage() {
     }
   }, [list.data, selectedName, selectPrompt]);
 
-  const groups = useMemo(
-    () =>
-      OWNER_GROUPS.map((group) => ({
-        ...group,
-        prompts: (list.data?.prompts ?? []).filter((item) => item.owner === group.owner),
-      })).filter((group) => group.prompts.length > 0),
-    [list.data?.prompts],
-  );
+  const groups = useMemo(() => {
+    const target = filter.trim().toLowerCase();
+    return OWNER_GROUPS.map((group) => ({
+      ...group,
+      prompts: (list.data?.prompts ?? []).filter((item) => {
+        if (item.owner !== group.owner) return false;
+        if (target.length === 0) return true;
+        return (
+          item.name.toLowerCase().includes(target) ||
+          (item.title ?? "").toLowerCase().includes(target) ||
+          (item.description ?? "").toLowerCase().includes(target)
+        );
+      }),
+    })).filter((group) => group.prompts.length > 0);
+  }, [list.data?.prompts, filter]);
 
   useEffect(() => {
     if (prompt.data !== null) {
@@ -194,8 +188,7 @@ export function AgentsPage() {
       } else {
         toast.success("Agent 已保存，旧版本已备份，OpenCode 已重载");
       }
-      await list.refresh(true);
-      await prompt.refresh(true);
+      await invalidate(["/prompts", "/overview", "/audit"]);
     } catch (caught) {
       toast.error(errorMessage(caught));
     } finally {
@@ -235,8 +228,7 @@ export function AgentsPage() {
       } else {
         toast.success("模型已保存，OpenCode 配置已热重载");
       }
-      await list.refresh(true);
-      await prompt.refresh(true);
+      await invalidate(["/prompts", "/overview", "/audit"]);
     } catch (caught) {
       toast.error(errorMessage(caught));
     } finally {
@@ -263,40 +255,41 @@ export function AgentsPage() {
       }
       setCreateOpen(false);
       selectPrompt(name);
-      await list.refresh(true);
+      await invalidate(["/prompts", "/overview", "/audit"]);
     } catch (caught) {
       toast.error(errorMessage(caught));
     }
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
-        title="Agents"
-        description="管理 OpenCode 全局 agents。核心 agent 可直接编辑；旧版插件安装的 agent 默认只读，需要高级覆盖后才能接管。"
+        description="管理 OpenCode 全局 Agents。核心 Agent 可直接编辑；插件托管的 Agent 默认只读，可通过高级覆盖接管。"
         actions={
-          <>
-            <Button variant="outline" size="sm" onClick={() => void list.refresh()}>
-              <RefreshCw /> 刷新
-            </Button>
-            <Button size="sm" onClick={() => setCreateOpen(true)}>
-              <Plus /> 新建 Agent
-            </Button>
-          </>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void list.refresh()}
+            disabled={list.fetching}
+          >
+            <RefreshCw className={list.fetching ? "animate-spin" : undefined} /> 刷新
+          </Button>
         }
       />
 
+      <StaleQueryBanner query={list} label="Agent 列表可能已过期" />
+
       {configBusy && (
-        <Alert>
-          <Bot />
-          <AlertTitle>有 {activeRuns} 个任务正在运行或排队</AlertTitle>
-          <AlertDescription>
-            为避免 OpenCode 热重载中断任务，Agent 保存和模型切换已暂时禁用；任务结束后会自动恢复。
-          </AlertDescription>
-        </Alert>
+        <div className="flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-xs leading-5">
+          <Bot className="mt-0.5 size-3.5 shrink-0 text-[var(--warning)]" aria-hidden="true" />
+          <span>
+            有 {activeRuns} 个任务正在运行或排队；为避免热重载中断任务，Agent
+            保存与模型切换已暂时禁用。
+          </span>
+        </div>
       )}
 
-      {list.error !== null && (
+      {list.error !== null && list.data === null && (
         <ErrorState
           message={list.error}
           action={
@@ -307,202 +300,252 @@ export function AgentsPage() {
         />
       )}
 
-      <Card className="sticky top-0 z-20 border bg-background/95 shadow-sm backdrop-blur">
-        <CardContent className="flex flex-wrap items-start gap-3 p-4">
-          <div className="flex min-w-0 items-start gap-2">
-            <Bot className="mt-0.5 size-4 shrink-0" />
-            <div className="min-w-0 space-y-1">
-              <p className="text-sm font-medium leading-5">默认模型</p>
-              <p className="text-xs leading-5 text-muted-foreground">
-                写入当前 Agent 的 frontmatter；选择后立即保存。任务运行中时保存会被拒绝， 以免
-                OpenCode 热重载中断正在执行的任务。
+      <div className="grid gap-4 lg:grid-cols-[17.5rem_minmax(0,1fr)]">
+        <Card density="compact" className="h-fit min-w-0">
+          <div className="flex items-center justify-between gap-2 px-4 pb-2">
+            <div>
+              <p className="text-sm font-semibold">Agents</p>
+              <p className="text-[11px] text-muted-foreground">
+                {list.data?.prompts.length ?? 0} 个文件
               </p>
             </div>
-          </div>
-          <ModelPicker
-            value={selected?.model ?? null}
-            models={modelList}
-            fallbackModel={
-              selected?.model !== null &&
-              selected?.model !== undefined &&
-              !modelList.some((model) => model.id === selected.model)
-                ? selected.model
-                : null
-            }
-            disabled={
-              selectedName === null ||
-              locked ||
-              saving ||
-              dirty ||
-              configBusy ||
-              models.loading ||
-              models.error !== null
-            }
-            onChange={(value) => void changeModel(value)}
-          />
-          {models.error !== null && (
-            <span className="text-xs text-destructive">模型列表不可用：{models.error}</span>
-          )}
-          {models.data !== null && modelList.length === 0 && models.error === null && (
-            <span className="text-xs text-muted-foreground">OpenCode 没有返回可用模型。</span>
-          )}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Bot className="size-4" /> 当前 Agent
-          </CardTitle>
-          <CardDescription className="break-all font-mono text-[11px]">
-            {list.data?.root ?? "加载中…"}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-2">
-          {list.loading && list.data === null ? (
-            <LoadingState rows={2} />
-          ) : (list.data?.prompts.length ?? 0) === 0 ? (
-            <EmptyState
-              title="没有 agent"
-              description="创建 qq-code.md 以定制 QQ 侧行为。"
-              icon={<FileText />}
-            />
-          ) : (
-            <>
-              <Select
-                value={selectedName ?? undefined}
-                onValueChange={(value) => selectPrompt(value)}
-              >
-                <SelectTrigger className="w-full max-w-xl">
-                  <SelectValue placeholder="选择一个 Agent" />
-                </SelectTrigger>
-                <SelectContent>
-                  {groups.map((group) => (
-                    <SelectGroup key={group.owner}>
-                      <SelectLabel>{group.label}</SelectLabel>
-                      {group.prompts.map((item) => (
-                        <SelectItem key={item.name} value={item.name}>
-                          <span className="font-mono text-xs">{item.name}</span>
-                          {item.owner === "plugin" && (
-                            <LockKeyhole className="size-3 text-muted-foreground" />
-                          )}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  ))}
-                </SelectContent>
-              </Select>
-              {selected !== null && (
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-muted-foreground">
-                  <Badge variant="outline">{ownerLabel(selected.owner)}</Badge>
-                  {selected.managedBy !== null && (
-                    <span className="font-mono text-[10px] leading-5">{selected.managedBy}</span>
-                  )}
-                  <span>{selected.description ?? selected.title ?? `${selected.size} bytes`}</span>
-                </div>
-              )}
-            </>
-          )}
-        </CardContent>
-      </Card>
-
-      <Card className="min-w-0">
-        <CardHeader className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <CardTitle className="flex items-center gap-2">
-              <span className="truncate font-mono text-base">{selectedName ?? "选择 Agent"}</span>
-              {dirty && (
-                <Badge
-                  variant="outline"
-                  className="border-amber-500/30 text-amber-600 dark:text-amber-400"
-                >
-                  未保存
-                </Badge>
-              )}
-            </CardTitle>
-            <CardDescription className="space-y-1 leading-5">
-              <span className="block">
-                {prompt.data === null
-                  ? "从上方选择 Agent"
-                  : `更新于 ${formatDate(prompt.data.updatedAt)} · ${prompt.data.size} bytes`}
-              </span>
-              {selected !== null && (
-                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <Badge variant="outline">{ownerLabel(selected.owner)}</Badge>
-                  {selected.managedBy !== null && (
-                    <span className="font-mono text-[10px]">{selected.managedBy}</span>
-                  )}
-                  <Badge variant="secondary">{selected.model ?? "默认模型"}</Badge>
-                </span>
-              )}
-            </CardDescription>
-          </div>
-          <div className="flex gap-2">
-            {selectedName !== null && (
-              <Button variant="outline" size="sm" onClick={() => setBackupOpen(true)}>
-                <History /> 版本
-              </Button>
-            )}
-            <Button
-              size="sm"
-              disabled={selectedName === null || !dirty || saving || locked || configBusy}
-              onClick={() => void save()}
-            >
-              <Save /> 保存
+            <Button size="sm" onClick={() => setCreateOpen(true)}>
+              <Plus /> 新建
             </Button>
           </div>
-        </CardHeader>
-        <CardContent>
-          {selectedName === null ? (
-            <div className="flex min-h-[420px] items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
-              选择一个 Agent 开始编辑
-            </div>
-          ) : prompt.loading && prompt.data === null ? (
-            <Skeleton className="h-[520px] w-full rounded-lg" />
-          ) : prompt.error !== null ? (
-            <ErrorState
-              message={prompt.error}
-              action={
-                <Button size="sm" onClick={() => void prompt.refresh()}>
-                  重试
-                </Button>
-              }
-            />
-          ) : (
-            <div className="space-y-3">
-              {selected !== null && selected.owner === "plugin" && (
-                <Alert variant={override ? "destructive" : "default"}>
-                  <ShieldCheck />
-                  <AlertTitle className="flex items-center gap-2">
-                    {override ? "高级覆盖已开启" : "此 Agent 由旧版插件安装"}
-                    <Badge variant="outline">{selected.managedBy ?? "plugin"}</Badge>
-                  </AlertTitle>
-                  <AlertDescription className="space-y-3">
-                    <p>
-                      {override
-                        ? "保存后旧版插件的升级不会覆盖你的修改；请注意与插件默认 prompt 的版本漂移。"
-                        : "默认只读，避免与旧版插件的模板漂移。确认要接管此 Agent 后，再开启高级覆盖。"}
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <Switch checked={override} onCheckedChange={setOverride} />
-                      <span className="text-xs">允许高级覆盖</span>
-                    </div>
-                  </AlertDescription>
-                </Alert>
-              )}
-              <Textarea
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                readOnly={locked}
-                spellCheck={false}
-                className={`min-h-[520px] resize-y font-mono text-xs leading-6 ${
-                  locked ? "cursor-not-allowed opacity-70" : ""
-                }`}
+          <div className="px-4 pb-3">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+                placeholder="搜索 Agent"
+                aria-label="搜索 Agent"
+                className="h-8 pl-8 text-xs"
               />
             </div>
+          </div>
+          <div className="max-h-[62vh] space-y-3 overflow-y-auto px-2 pb-3">
+            {list.loading && list.data === null ? (
+              <div className="px-2">
+                <LoadingState rows={4} />
+              </div>
+            ) : groups.length === 0 ? (
+              <div className="px-2">
+                <EmptyState
+                  compact
+                  title={filter.trim().length > 0 ? "没有匹配的 Agent" : "没有 Agent"}
+                  description={
+                    filter.trim().length > 0
+                      ? "换个关键词试试。"
+                      : "点击「新建」创建 qq-code.md 以定制 QQ 侧行为。"
+                  }
+                  icon={<FileText />}
+                />
+              </div>
+            ) : (
+              groups.map((group) => (
+                <div key={group.owner}>
+                  <p className="px-2 pb-1 text-[10px] font-semibold tracking-[0.1em] text-muted-foreground uppercase">
+                    {group.label} · {group.prompts.length}
+                  </p>
+                  <div className="space-y-0.5">
+                    {group.prompts.map((item) => {
+                      const active = item.name === selectedName;
+                      return (
+                        <button
+                          key={item.name}
+                          type="button"
+                          aria-current={active ? "true" : undefined}
+                          onClick={() => selectPrompt(item.name)}
+                          className={cn(
+                            "flex w-full items-start gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            active ? "bg-primary/12 text-primary" : "hover:bg-primary/[0.06]",
+                          )}
+                        >
+                          <span className="mt-0.5 shrink-0">
+                            {item.owner === "plugin" ? (
+                              <LockKeyhole className="size-3.5" aria-hidden="true" />
+                            ) : (
+                              <FileText className="size-3.5" aria-hidden="true" />
+                            )}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-mono text-xs font-medium">
+                              {item.name}
+                            </span>
+                            <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
+                              {item.description ?? item.title ?? `${item.size} bytes`}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+          {list.data?.root !== undefined && (
+            <p
+              className="truncate border-t border-border/60 px-4 py-2 font-mono text-[10px] text-muted-foreground"
+              title={list.data.root}
+            >
+              {list.data.root}
+            </p>
           )}
-        </CardContent>
-      </Card>
+        </Card>
+
+        <Card density="compact" className="min-w-0">
+          <div className="sticky top-0 z-20 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-t-[20px] border-b border-border/60 bg-card/90 px-4 py-3 backdrop-blur-xl">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              <span className="truncate font-mono text-sm font-semibold">
+                {selectedName ?? "选择 Agent"}
+              </span>
+              {selected !== null && <Badge variant="outline">{ownerLabel(selected.owner)}</Badge>}
+              {selected !== null && (
+                <StatusBadge tone={locked ? "warn" : "ok"} label={locked ? "只读" : "可编辑"} />
+              )}
+              {dirty && <StatusBadge tone="warn" label="未保存" />}
+            </div>
+            <div className="flex items-center gap-1.5">
+              {selectedName !== null && (
+                <Button variant="outline" size="sm" onClick={() => setBackupOpen(true)}>
+                  <History /> 版本
+                </Button>
+              )}
+              <Button
+                size="sm"
+                disabled={selectedName === null || !dirty || saving || locked || configBusy}
+                onClick={() => void save()}
+              >
+                <Save /> 保存
+              </Button>
+            </div>
+          </div>
+
+          <CardContent className="space-y-3">
+            {selectedName === null ? (
+              <EmptyState
+                title="选择一个 Agent 开始编辑"
+                description="从左侧列表选择，或新建一个 Agent 文件。"
+                icon={<Bot />}
+              />
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <div className="flex items-center gap-2">
+                    <Label className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
+                      默认模型
+                    </Label>
+                    <ModelPicker
+                      value={selected?.model ?? null}
+                      models={modelList}
+                      fallbackModel={
+                        selected?.model !== null &&
+                        selected?.model !== undefined &&
+                        !modelList.some((model) => model.id === selected.model)
+                          ? selected.model
+                          : null
+                      }
+                      disabled={
+                        selectedName === null ||
+                        locked ||
+                        saving ||
+                        dirty ||
+                        configBusy ||
+                        models.loading ||
+                        models.error !== null
+                      }
+                      onChange={(value) => void changeModel(value)}
+                    />
+                  </div>
+                  <span className="text-[11px] text-muted-foreground">
+                    {prompt.data === null
+                      ? ""
+                      : `更新于 ${formatDate(prompt.data.updatedAt)} · ${prompt.data.size} bytes`}
+                  </span>
+                  {selected?.managedBy !== null && selected?.managedBy !== undefined && (
+                    <span className="font-mono text-[10px] text-muted-foreground">
+                      {selected.managedBy}
+                    </span>
+                  )}
+                  {models.error !== null && (
+                    <span className="text-[11px] text-destructive">
+                      模型列表不可用：{models.error}
+                    </span>
+                  )}
+                  {models.data !== null && modelList.length === 0 && models.error === null && (
+                    <span className="text-[11px] text-muted-foreground">
+                      OpenCode 没有返回可用模型。
+                    </span>
+                  )}
+                </div>
+
+                {prompt.error !== null && prompt.data !== null && (
+                  <StaleBanner
+                    error={prompt.error}
+                    updatedAt={prompt.dataUpdatedAt}
+                    onRetry={() => prompt.refresh()}
+                    label="Agent 内容可能已过期"
+                  />
+                )}
+
+                {prompt.loading && prompt.data === null ? (
+                  <Skeleton className="h-[520px] w-full rounded-xl" />
+                ) : prompt.error !== null && prompt.data === null ? (
+                  <ErrorState
+                    message={prompt.error}
+                    action={
+                      <Button size="sm" onClick={() => void prompt.refresh()}>
+                        重试
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <div className="space-y-3">
+                    {selected !== null && selected.owner === "plugin" && (
+                      <Alert variant={override ? "destructive" : "default"}>
+                        <ShieldCheck />
+                        <AlertTitle className="flex flex-wrap items-center gap-2">
+                          {override ? "高级覆盖已开启" : "插件托管的 Agent"}
+                          <Badge variant="outline">{selected.managedBy ?? "plugin"}</Badge>
+                        </AlertTitle>
+                        <AlertDescription className="space-y-2">
+                          <p>
+                            {override
+                              ? "保存后插件升级不会覆盖你的修改；请注意与插件默认模板的版本漂移。"
+                              : "默认只读，避免与插件模板产生版本漂移。确认要接管此 Agent 后，再开启高级覆盖。"}
+                          </p>
+                          <div className="flex items-center gap-2">
+                            <Switch
+                              checked={override}
+                              aria-label="允许高级覆盖"
+                              onCheckedChange={setOverride}
+                            />
+                            <span className="text-xs">允许高级覆盖</span>
+                          </div>
+                        </AlertDescription>
+                      </Alert>
+                    )}
+                    <Textarea
+                      value={draft}
+                      aria-label="Agent 内容"
+                      onChange={(event) => setDraft(event.target.value)}
+                      readOnly={locked}
+                      spellCheck={false}
+                      className={cn(
+                        "min-h-[520px] resize-y bg-card/50 font-mono text-xs leading-6",
+                        locked && "cursor-not-allowed opacity-70",
+                      )}
+                    />
+                  </div>
+                )}
+              </>
+            )}
+          </CardContent>
+        </Card>
+      </div>
 
       {createOpen && <CreatePromptDialog onClose={() => setCreateOpen(false)} onCreate={create} />}
       {backupOpen && selectedName !== null && (
@@ -513,8 +556,7 @@ export function AgentsPage() {
           onClose={() => setBackupOpen(false)}
           onRestored={async () => {
             setBackupOpen(false);
-            await list.refresh(true);
-            await prompt.refresh(true);
+            await invalidate(["/prompts", "/overview", "/audit"]);
           }}
         />
       )}
@@ -577,9 +619,9 @@ function ModelPicker({
           aria-label="Agent 默认模型"
           aria-expanded={open}
           disabled={disabled}
-          className="w-full max-w-md justify-between font-normal"
+          className="h-8 w-52 max-w-[60vw] justify-between px-2.5 font-normal"
         >
-          <span className="truncate">{label}</span>
+          <span className="truncate text-xs">{label}</span>
           <ChevronDown className="size-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
@@ -588,7 +630,7 @@ function ModelPicker({
         className="w-[min(32rem,calc(100vw-2rem))] p-0"
         onOpenAutoFocus={(event) => event.preventDefault()}
       >
-        <div className="sticky top-0 z-10 border-b bg-popover p-2">
+        <div className="sticky top-0 z-10 border-b border-border/70 bg-popover/95 p-2 backdrop-blur-xl">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -610,7 +652,7 @@ function ModelPicker({
             type="button"
             role="option"
             aria-selected={value === null}
-            className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-primary/10"
             onClick={() => select(null)}
           >
             <Check className={`size-4 shrink-0 ${value === null ? "opacity-100" : "opacity-0"}`} />
@@ -622,7 +664,7 @@ function ModelPicker({
               type="button"
               role="option"
               aria-selected={value === model.id}
-              className="flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent"
+              className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-primary/10"
               onClick={() => select(model.id)}
             >
               <Check
@@ -648,9 +690,9 @@ function ModelPicker({
 }
 
 function ownerLabel(owner: PromptOwner): string {
-  if (owner === "core") return "core";
-  if (owner === "plugin") return "legacy";
-  return "user";
+  if (owner === "core") return "核心";
+  if (owner === "plugin") return "插件托管";
+  return "其他";
 }
 
 function CreatePromptDialog({
@@ -669,21 +711,27 @@ function CreatePromptDialog({
           <DialogTitle>新建 Agent</DialogTitle>
           <DialogDescription>
             文件名必须是扁平 `*.md`，保存到 OpenCode 全局 agents
-            目录。旧版插件安装的同名文件不会被覆盖，除非显式高级覆盖。
+            目录。插件托管的同名文件需要先在编辑器开启高级覆盖。
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
           <div>
-            <Label className="mb-2 block text-xs text-muted-foreground">文件名</Label>
+            <Label htmlFor="new-agent-name" className="mb-2 block text-xs text-muted-foreground">
+              文件名
+            </Label>
             <Input
+              id="new-agent-name"
               value={name}
               onChange={(event) => setName(event.target.value)}
               className="font-mono text-xs"
             />
           </div>
           <div>
-            <Label className="mb-2 block text-xs text-muted-foreground">初始内容</Label>
+            <Label htmlFor="new-agent-content" className="mb-2 block text-xs text-muted-foreground">
+              初始内容
+            </Label>
             <Textarea
+              id="new-agent-content"
               value={content}
               onChange={(event) => setContent(event.target.value)}
               className="min-h-[260px] font-mono text-xs"
@@ -753,37 +801,41 @@ function BackupSheet({
 
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full sm:max-w-2xl">
-        <SheetHeader>
+      <SheetContent className="w-full p-0 sm:max-w-2xl">
+        <SheetHeader className="border-b border-border/60 px-6 pt-5 pb-4">
           <SheetTitle>版本历史</SheetTitle>
           <SheetDescription>{name} · 每次保存前自动创建备份</SheetDescription>
         </SheetHeader>
-        <div className="mt-4 space-y-3">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
           {locked && (
             <Alert>
               <ShieldCheck />
               <AlertTitle>先开启高级覆盖</AlertTitle>
               <AlertDescription>
-                旧版插件安装的 agent 默认只读；恢复历史版本也需要高级覆盖。
+                插件托管的 Agent 默认只读；恢复历史版本也需要高级覆盖。
               </AlertDescription>
             </Alert>
           )}
+          <StaleQueryBanner query={backups} label="版本列表可能已过期" />
           {backups.loading && backups.data === null && <LoadingState rows={3} />}
-          {backups.error !== null && <ErrorState message={backups.error} />}
+          {backups.error !== null && backups.data === null && (
+            <ErrorState message={backups.error} />
+          )}
           {backups.data?.backups.length === 0 && (
             <EmptyState
+              compact
               title="还没有备份"
               description="第一次保存后会出现版本记录。"
               icon={<FileClock />}
             />
           )}
           {backups.data !== null && backups.data.backups.length > 0 && (
-            <ScrollArea className="h-[calc(100vh-10rem)] pr-3">
+            <ScrollArea className="h-[calc(100vh-12rem)] pr-3">
               <div className="space-y-2">
                 {backups.data.backups.map((backup) => (
                   <div
                     key={backup.name}
-                    className="flex items-center justify-between gap-3 rounded-lg border p-3"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-card/40 p-3"
                   >
                     <div className="min-w-0">
                       <p className="truncate font-mono text-xs">{backup.name}</p>
@@ -791,7 +843,7 @@ function BackupSheet({
                         {formatDate(backup.updatedAt)} · {backup.size} bytes
                       </p>
                     </div>
-                    <div className="flex shrink-0 gap-1">
+                    <div className="flex shrink-0 gap-1.5">
                       <Button
                         variant="outline"
                         size="sm"
@@ -816,7 +868,7 @@ function BackupSheet({
                 <DialogTitle className="font-mono text-base">{preview.backup}</DialogTitle>
                 <DialogDescription>只读预览</DialogDescription>
               </DialogHeader>
-              <pre className="max-h-[60vh] overflow-auto rounded-lg border bg-muted/30 p-3 font-mono text-xs leading-5 whitespace-pre-wrap">
+              <pre className="max-h-[60vh] overflow-auto rounded-xl border border-border bg-muted/30 p-3 font-mono text-xs leading-5 whitespace-pre-wrap">
                 {preview.content}
               </pre>
               <DialogFooter>

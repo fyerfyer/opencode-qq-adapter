@@ -11,7 +11,7 @@ async function boot(): Promise<void> {
     const bridge = await connectPluginUi();
     setPluginBridge(bridge);
     createRoot(root).render(
-      <div className="min-h-svh p-4 md:p-6 lg:p-8">
+      <div className="min-h-svh p-3 sm:p-5">
         <RoleplayPage />
       </div>,
     );

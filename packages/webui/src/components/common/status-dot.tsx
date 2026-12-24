@@ -3,11 +3,11 @@ import { cn } from "@/lib/utils";
 export type StatusTone = "ok" | "warn" | "error" | "muted" | "info";
 
 const tones: Record<StatusTone, string> = {
-  ok: "bg-emerald-500 shadow-emerald-500/40",
-  warn: "bg-amber-500 shadow-amber-500/40",
-  error: "bg-rose-500 shadow-rose-500/40",
-  muted: "bg-zinc-400 shadow-zinc-400/20",
-  info: "bg-foreground shadow-foreground/20",
+  ok: "bg-[var(--success)] shadow-[color-mix(in_srgb,var(--success)_45%,transparent)]",
+  warn: "bg-[var(--warning)] shadow-[color-mix(in_srgb,var(--warning)_45%,transparent)]",
+  error: "bg-[var(--destructive)] shadow-[color-mix(in_srgb,var(--destructive)_45%,transparent)]",
+  muted: "bg-muted-foreground/60 shadow-muted-foreground/20",
+  info: "bg-[var(--info)] shadow-[color-mix(in_srgb,var(--info)_45%,transparent)]",
 };
 
 export function StatusDot({
@@ -20,7 +20,7 @@ export function StatusDot({
   className?: string;
 }) {
   return (
-    <span className={cn("relative flex size-2.5", className)}>
+    <span className={cn("relative flex size-2.5 shrink-0", className)} aria-hidden="true">
       {pulse && (
         <span
           className={cn(

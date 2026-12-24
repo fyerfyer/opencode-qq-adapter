@@ -1,14 +1,28 @@
-import { Info, Plus, RefreshCw, Settings2, Trash2, UsersRound } from "lucide-react";
-import { useState } from "react";
+import {
+  AlertTriangle,
+  Info,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  UsersRound,
+} from "lucide-react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/api/client";
 import type { AccessSnapshot, ProjectRecord, UserRecord } from "@/api/types";
 import { ConfirmDelete } from "@/components/common/confirm-delete";
-import { EmptyState, ErrorState, LoadingState } from "@/components/common/data-state";
+import {
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  StaleQueryBanner,
+} from "@/components/common/data-state";
 import { PageHeader } from "@/components/common/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -35,9 +49,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { useApiQuery } from "@/hooks/use-api-query";
+import { useApiInvalidate, useApiQuery } from "@/hooks/use-api-query";
 
 type DialogState = { kind: "user"; user?: UserRecord } | null;
+type RoleFilter = "all" | UserRecord["role"];
 
 const ROLE_LABELS: Record<UserRecord["role"], string> = {
   owner: "所有者",
@@ -46,21 +61,25 @@ const ROLE_LABELS: Record<UserRecord["role"], string> = {
 };
 
 const ROLE_HINTS: Record<UserRecord["role"], string> = {
-  owner: "所有管理权限。",
-  admin: "可以修改 Bot 配置、热加载、管理插件和查看审计。",
-  member: "只能对话、切换可用项目和使用 Roleplay；不能修改 Bot 配置。",
+  owner: "所有者拥有全部管理权限。",
+  admin: "管理员可以管理配置、成员、插件与审计。",
+  member: "使用者可以对话、切换已授权项目并使用已安装扩展。",
 };
 
 export function AccessPage() {
-  const { data, error, loading, refresh } = useApiQuery<AccessSnapshot>("/access");
+  const query = useApiQuery<AccessSnapshot>("/access");
+  const invalidate = useApiInvalidate();
+  const { data, error, loading, refresh } = query;
   const [dialog, setDialog] = useState<DialogState>(null);
+  const [keyword, setKeyword] = useState("");
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
 
   const save = async (path: string, body: unknown) => {
     try {
       await api.put(path, body, data?.configHash ?? undefined);
       toast.success("成员配置已保存并热加载");
       setDialog(null);
-      await refresh(true);
+      await invalidate(["/access", "/meta", "/overview", "/audit"]);
     } catch (caught) {
       toast.error(errorMessage(caught));
     }
@@ -70,11 +89,28 @@ export function AccessPage() {
     try {
       await api.delete(path, data?.configHash ?? undefined);
       toast.success("已删除");
-      await refresh(true);
+      await invalidate(["/access", "/meta", "/overview", "/audit"]);
     } catch (caught) {
       toast.error(errorMessage(caught));
     }
   };
+
+  const visibleProjects = useMemo(
+    () => (data?.projects ?? []).filter((project) => !project.hidden),
+    [data?.projects],
+  );
+  const filteredUsers = useMemo(() => {
+    const target = keyword.trim().toLowerCase();
+    return (data?.users ?? []).filter((user) => {
+      if (roleFilter !== "all" && user.role !== roleFilter) return false;
+      if (target.length === 0) return true;
+      return (
+        user.qq.includes(target) ||
+        (user.note ?? "").toLowerCase().includes(target) ||
+        user.projects.some((project) => project.toLowerCase().includes(target))
+      );
+    });
+  }, [data?.users, keyword, roleFilter]);
 
   if (loading && data === null) return <LoadingState rows={6} />;
   if (error !== null && data === null) {
@@ -83,8 +119,7 @@ export function AccessPage() {
         message={error}
         action={
           <Button size="sm" onClick={() => void refresh()}>
-            <RefreshCw />
-            重试
+            <RefreshCw /> 重试
           </Button>
         }
       />
@@ -92,17 +127,14 @@ export function AccessPage() {
   }
   if (data === null) return null;
 
-  const visibleProjects = data.projects.filter((project) => !project.hidden);
-
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
-        title="成员"
-        description="每个 QQ 只有一套权限：私聊和群聊都按这里配置执行。未列出的用户会被静默忽略。"
+        description="每个 QQ 只有一套权限：私聊和群聊都按这里配置执行；未列出的用户会被忽略。"
         actions={
           <>
             <Button variant="outline" size="sm" onClick={() => void refresh()}>
-              <RefreshCw /> 刷新
+              <RefreshCw className={query.fetching ? "animate-spin" : undefined} /> 刷新
             </Button>
             <Button size="sm" onClick={() => setDialog({ kind: "user" })}>
               <Plus /> 添加成员
@@ -111,47 +143,57 @@ export function AccessPage() {
         }
       />
 
+      <StaleQueryBanner query={query} label="成员与权限数据可能已过期" />
+
       {data.warnings.length > 0 && (
-        <Card className="border-amber-500/30 bg-amber-500/5">
-          <CardContent className="space-y-1 p-4 text-sm text-amber-700 dark:text-amber-300">
-            {data.warnings.map((warning) => (
-              <p key={warning}>• {warning}</p>
-            ))}
-          </CardContent>
-        </Card>
+        <p className="flex items-start gap-1.5 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-xs leading-5 text-amber-800 dark:text-amber-200">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          <span>配置警告：{data.warnings.join("；")}</span>
+        </p>
       )}
 
-      <Card className="border-sky-500/20 bg-sky-500/5">
-        <CardContent className="flex gap-3 p-4 text-sm">
-          <Info className="mt-0.5 size-4 shrink-0 text-sky-600 dark:text-sky-400" />
-          <p className="text-muted-foreground">
-            群聊不需要额外配置：任何已添加的成员都可以在群里使用 Bot，默认每人独立会话；未添加的 QQ
-            即使在群里 @ Bot 也不会响应。
-          </p>
-        </CardContent>
-      </Card>
+      <p className="flex items-start gap-1.5 text-xs leading-5 text-muted-foreground">
+        <Info className="mt-0.5 size-3.5 shrink-0 text-[var(--info)]" aria-hidden="true" />
+        群聊无需额外配置：已添加成员在群里各自使用独立会话；未添加的 QQ 不会响应。
+      </p>
 
-      <Card>
-        <CardHeader className="flex items-start justify-between gap-3">
-          <div>
-            <CardTitle>QQ 成员</CardTitle>
-          </div>
-          <Button size="sm" variant="outline" onClick={() => setDialog({ kind: "user" })}>
-            <Plus /> 添加
-          </Button>
-        </CardHeader>
-        <CardContent>
-          {data.users.length === 0 ? (
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative w-full max-w-xs">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={keyword}
+            onChange={(event) => setKeyword(event.target.value)}
+            placeholder="搜索 QQ、备注或项目"
+            aria-label="搜索成员"
+            className="pl-9"
+          />
+        </div>
+        <Select value={roleFilter} onValueChange={(value) => setRoleFilter(value as RoleFilter)}>
+          <SelectTrigger className="w-32" aria-label="按身份过滤">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">全部身份</SelectItem>
+            <SelectItem value="owner">所有者</SelectItem>
+            <SelectItem value="admin">管理员</SelectItem>
+            <SelectItem value="member">使用者</SelectItem>
+          </SelectContent>
+        </Select>
+        <Badge variant="outline">{filteredUsers.length} 位成员</Badge>
+      </div>
+
+      <Card density="compact">
+        <CardContent className="px-2">
+          {filteredUsers.length === 0 ? (
             <EmptyState
-              title="还没有成员"
-              description="先添加你自己的 QQ，并至少授权一个项目。"
-              icon={<UsersRound />}
-              action={
-                <Button size="sm" onClick={() => setDialog({ kind: "user" })}>
-                  <Plus />
-                  添加成员
-                </Button>
+              compact
+              title={data.users.length === 0 ? "还没有成员" : "没有匹配的成员"}
+              description={
+                data.users.length === 0
+                  ? "点击右上角「添加成员」，添加你的 QQ 并授权至少一个项目。"
+                  : "调整关键词或身份过滤条件。"
               }
+              icon={<UsersRound />}
             />
           ) : (
             <Table>
@@ -165,12 +207,12 @@ export function AccessPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {data.users.map((user) => (
+                {filteredUsers.map((user) => (
                   <TableRow key={user.qq}>
                     <TableCell>
                       <div className="font-mono text-sm">{user.qq}</div>
                       {user.note !== undefined && (
-                        <div className="text-xs text-muted-foreground">{user.note}</div>
+                        <div className="text-[11px] text-muted-foreground">{user.note}</div>
                       )}
                     </TableCell>
                     <TableCell>
@@ -183,13 +225,15 @@ export function AccessPage() {
                       {formatLimits(user)}
                     </TableCell>
                     <TableCell className="text-right">
-                      <div className="flex justify-end gap-1">
+                      <div className="flex justify-end gap-0.5">
                         <Button
                           variant="ghost"
                           size="icon-sm"
+                          aria-label={`编辑成员 ${user.qq}`}
+                          title={`编辑成员 ${user.qq}`}
                           onClick={() => setDialog({ kind: "user", user })}
                         >
-                          <Settings2 />
+                          <Pencil />
                         </Button>
                         <ConfirmDelete
                           title={`删除成员 ${user.qq}？`}
@@ -199,6 +243,8 @@ export function AccessPage() {
                             <Button
                               variant="ghost"
                               size="icon-sm"
+                              aria-label={`删除成员 ${user.qq}`}
+                              title={`删除成员 ${user.qq}`}
                               className="text-muted-foreground hover:text-destructive"
                             >
                               <Trash2 />
@@ -222,7 +268,7 @@ export function AccessPage() {
           projects={visibleProjects}
           defaultHourlyLimit={data.defaults.hourlyLimit}
           onClose={() => setDialog(null)}
-          onSave={(qq, body) => save(`/users/${dialog.user?.qq ?? qq}`, body)}
+          onSave={(qq, body) => save(`/users/${encodeURIComponent(dialog.user?.qq ?? qq)}`, body)}
         />
       )}
     </div>
@@ -311,12 +357,13 @@ function UserDialog({
                 value={qq}
                 disabled={user !== undefined}
                 placeholder="10001"
+                aria-label="QQ 号"
                 onChange={(event) => setQq(event.target.value)}
               />
             </Field>
             <Field label="身份">
               <Select value={role} onValueChange={(value) => setRole(value as UserRecord["role"])}>
-                <SelectTrigger>
+                <SelectTrigger aria-label="身份">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -327,31 +374,31 @@ function UserDialog({
               </Select>
             </Field>
           </div>
-          <p className="rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+          <p className="rounded-xl border border-border bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
             {ROLE_HINTS[role]}
           </p>
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <p className="text-sm font-medium">项目权限</p>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-[11px] text-muted-foreground">
                 工具与文件权限由 OpenCode agent 配置控制。
               </p>
             </div>
             {projects.length === 0 ? (
-              <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
-                还没有可见项目，请先到“项目”页添加。
+              <p className="rounded-xl border border-dashed p-4 text-center text-xs text-muted-foreground">
+                还没有可见项目，请先到「项目」页添加。
               </p>
             ) : (
-              <div className="overflow-hidden rounded-lg border">
-                <div className="grid grid-cols-[1fr_80px] gap-2 border-b bg-muted/30 px-3 py-2 text-[11px] font-medium text-muted-foreground">
+              <div className="overflow-hidden rounded-xl border border-border">
+                <div className="grid grid-cols-[1fr_80px] gap-2 border-b border-border bg-muted/30 px-3 py-2 text-[11px] font-medium text-muted-foreground">
                   <span>项目</span>
                   <span className="text-center">可访问</span>
                 </div>
                 {projects.map((project) => (
                   <div
                     key={project.id}
-                    className="grid grid-cols-[1fr_80px] items-center gap-2 border-b px-3 py-2 last:border-b-0"
+                    className="grid grid-cols-[1fr_80px] items-center gap-2 border-b border-border/60 px-3 py-2 last:border-b-0"
                   >
                     <div className="min-w-0">
                       <p className="truncate text-sm">{project.id}</p>
@@ -375,6 +422,7 @@ function UserDialog({
           <Field label="备注">
             <Input
               value={note}
+              aria-label="备注"
               onChange={(event) => setNote(event.target.value)}
               placeholder="可选"
             />
@@ -383,7 +431,7 @@ function UserDialog({
           <div>
             <p className="text-sm font-medium">频率限制</p>
             <p className="mt-1 text-xs text-muted-foreground">
-              用户级配置优先于全局默认；选择“不限制”后只解除每小时请求限制，每日预算仍然生效。
+              用户级配置优先于全局默认；选择「不限制」后只解除每小时请求限制，每日预算仍然生效。
             </p>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <Field label="每小时请求上限">
@@ -432,6 +480,7 @@ function UserDialog({
               <Field label="每日 cost USD">
                 <Input
                   inputMode="decimal"
+                  aria-label="每日 cost USD"
                   value={dailyCost}
                   onChange={(event) => setDailyCost(event.target.value)}
                 />
@@ -439,6 +488,7 @@ function UserDialog({
               <Field label="每日 tokens">
                 <Input
                   inputMode="numeric"
+                  aria-label="每日 tokens"
                   value={dailyTokens}
                   onChange={(event) => setDailyTokens(event.target.value)}
                 />
@@ -477,16 +527,8 @@ function Field({
 }
 
 function RoleBadge({ role }: { role: UserRecord["role"] }) {
-  const styles = {
-    owner: "border-foreground/20 bg-foreground text-background",
-    admin: "border-foreground/20 bg-foreground/5 text-foreground",
-    member: "border-border bg-muted text-muted-foreground",
-  };
-  return (
-    <Badge variant="outline" className={styles[role]}>
-      {ROLE_LABELS[role]}
-    </Badge>
-  );
+  const variant = role === "owner" ? "default" : role === "admin" ? "secondary" : "outline";
+  return <Badge variant={variant}>{ROLE_LABELS[role]}</Badge>;
 }
 
 function ProjectTags({ projects, all }: { projects: string[]; all: ProjectRecord[] }) {
@@ -503,7 +545,7 @@ function ProjectTags({ projects, all }: { projects: string[]; all: ProjectRecord
       {wildcard && <Badge variant="secondary">全部项目</Badge>}
       {!wildcard &&
         expanded.map((project) => (
-          <Badge key={project} variant="secondary" className="font-mono text-[11px]">
+          <Badge key={project} variant="secondary" className="font-mono text-[10px]">
             {project}
           </Badge>
         ))}

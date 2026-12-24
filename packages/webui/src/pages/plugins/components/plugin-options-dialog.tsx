@@ -39,7 +39,7 @@ export function PluginOptionsDialog({
         <DialogHeader>
           <DialogTitle>插件配置 · {state?.plugin.name}</DialogTitle>
           <DialogDescription>
-            编辑 YAML 中 plugins.{state?.plugin.id}.options；保存前由插件 schema
+            编辑 plugins.{state?.plugin.id}.options（JSON）；保存前由插件 schema
             校验，并触发热加载。
           </DialogDescription>
         </DialogHeader>
@@ -50,6 +50,7 @@ export function PluginOptionsDialog({
         )}
         <Textarea
           value={state?.text ?? ""}
+          aria-label="插件配置 JSON"
           onChange={(event) => onChange({ text: event.target.value, error: null })}
           spellCheck={false}
           className="min-h-72 resize-y font-mono text-xs leading-6"

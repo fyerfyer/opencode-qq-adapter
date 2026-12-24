@@ -23,6 +23,8 @@ const projectPath = join(root, "project");
 const personasDir = join(dataDir, "plugins", "roleplay", "personas");
 const configPath = join(root, "config.yaml");
 const promptRoot = join(root, "prompts");
+const openCodeConfigDir = join(root, "opencode");
+const skillDir = join(openCodeConfigDir, "skills", "demo");
 const password = process.env.WEBUI_FIXTURE_PASSWORD ?? "webui-test-password";
 const roleplayPath = resolve("packages/roleplay");
 const uiFixturePath = resolve("tests/fixtures/plugins/ui");
@@ -38,6 +40,37 @@ await Promise.all([
 await mkdir(projectPath, { recursive: true });
 await mkdir(personasDir, { recursive: true });
 await mkdir(promptRoot, { recursive: true });
+await mkdir(skillDir, { recursive: true });
+await writeFile(
+  join(openCodeConfigDir, "opencode.json"),
+  `${JSON.stringify(
+    {
+      $schema: "https://opencode.ai/config.json",
+      mcp: {
+        servers: {
+          "fixture-local": {
+            type: "local",
+            command: ["node", "server.js"],
+            environment: { API_TOKEN: "{env:FIXTURE_TOKEN}" },
+          },
+          "fixture-remote": {
+            type: "remote",
+            url: "https://example.com/mcp",
+          },
+        },
+      },
+      skills: [],
+    },
+    null,
+    2,
+  )}\n`,
+  "utf8",
+);
+await writeFile(
+  join(skillDir, "SKILL.md"),
+  "---\nname: demo-skill\ndescription: Demo skill used by WebUI end-to-end tests\n---\n\n# Demo Skill\n\nUse this skill when testing the OpenCode resources page.\n",
+  "utf8",
+);
 await writeFile(
   join(promptRoot, "qq-code.md"),
   "---\n# managed by opencode-qq-adapter\ndescription: QQ coding agent\nmode: primary\n---\n\nKeep replies concise.\n",
@@ -159,6 +192,44 @@ const requestedPort = Number(process.env.WEBUI_FIXTURE_PORT ?? "0");
 config.server.port = Number.isInteger(requestedPort) && requestedPort > 0 ? requestedPort : 0;
 config.logging.level = "warn";
 const store = new SqliteStore(":memory:");
+const today = localDateKey(new Date());
+const yesterday = localDateKey(new Date(Date.now() - 24 * 60 * 60 * 1000));
+store.audit.record({
+  ts: Date.now() - 3_000,
+  actorQq: null,
+  chatKey: null,
+  projectId: null,
+  action: "admin.config.updated",
+  detail: { applied: ["projects"], backup: null },
+});
+store.audit.record({
+  ts: Date.now() - 2_000,
+  actorQq: 20000,
+  chatKey: "private:20000",
+  projectId: "demo",
+  action: "run.completed",
+  detail: { runId: "run-fixture-1", durationMs: 1234 },
+});
+store.audit.record({
+  ts: Date.now() - 1_000,
+  actorQq: 20000,
+  chatKey: "private:20000",
+  projectId: "demo",
+  action: "admin.login",
+  detail: { username: "admin", fixture: true },
+});
+store.usage.recordPrompt(yesterday, 20000, "demo");
+store.usage.addRunUsage(yesterday, 20000, "demo", {
+  inputTokens: 800,
+  outputTokens: 210,
+  costUsd: 0.008,
+});
+store.usage.recordPrompt(today, 20000, "demo");
+store.usage.addRunUsage(today, 20000, "demo", {
+  inputTokens: 1200,
+  outputTokens: 340,
+  costUsd: 0.0123,
+});
 store.conversations.upsert({
   chatKey: "private:20000",
   projectId: "demo",
@@ -179,6 +250,7 @@ const app = new App(config, {
   configPath,
   adminPassword: password,
   promptRoot,
+  openCodeConfigDir,
 });
 await app.start();
 const url = `http://127.0.0.1:${app.httpPort}/admin`;
@@ -186,6 +258,12 @@ console.log(`WEBUI_URL=${url}`);
 console.log(`WEBUI_PASSWORD=${password}`);
 console.log(`WEBUI_DATA=${root}`);
 console.log("Press Ctrl+C to stop.");
+
+function localDateKey(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
 
 const shutdown = async () => {
   await app.stop();

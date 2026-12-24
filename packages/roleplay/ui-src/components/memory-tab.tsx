@@ -238,8 +238,8 @@ export function MemoryTab({ initial }: { initial?: MemoryTarget | null }) {
     <div className="grid gap-4 lg:grid-cols-[18rem_1fr]">
       <Card className="h-fit">
         <CardHeader className="pb-3">
-          <CardTitle className="text-base">会话与 scope</CardTitle>
-          <CardDescription>每个 QQ 会话独立；shared 群有 scene 和成员文档。</CardDescription>
+          <CardTitle className="text-base">会话与记忆范围</CardTitle>
+          <CardDescription>每个 QQ 会话独立；群聊包含场景与成员文档。</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           <Select
@@ -362,7 +362,11 @@ export function MemoryTab({ initial }: { initial?: MemoryTarget | null }) {
                         <span>{document.data.history.length} 个历史版本</span>
                       )}
                       <div className="ml-auto flex items-center gap-2">
-                        <Switch checked={allowManual} onCheckedChange={setAllowManual} />
+                        <Switch
+                          checked={allowManual}
+                          aria-label="允许修改手动记忆"
+                          onCheckedChange={setAllowManual}
+                        />
                         <span>允许修改「手动记忆」</span>
                       </div>
                     </div>
@@ -437,7 +441,7 @@ export function MemoryTab({ initial }: { initial?: MemoryTarget | null }) {
 
             <div className="flex justify-end">
               <ConfirmDelete
-                title="删除这个 scope 的记忆？"
+                title="删除这个范围的记忆？"
                 description="会删除 Markdown 文档、历史快照、原文消息和记忆事件。此操作不可撤销。"
                 onConfirm={removeScope}
                 trigger={
@@ -446,7 +450,7 @@ export function MemoryTab({ initial }: { initial?: MemoryTarget | null }) {
                     size="sm"
                     className="text-muted-foreground hover:text-destructive"
                   >
-                    <Trash2 /> 删除整个 scope
+                    <Trash2 /> 删除整个范围
                   </Button>
                 }
               />

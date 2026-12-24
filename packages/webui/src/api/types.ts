@@ -35,6 +35,71 @@ export interface AuditRecord {
   detail: unknown;
 }
 
+export interface AuditListResponse {
+  entries: AuditRecord[];
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+  actions: string[];
+}
+
+export interface UsageDayTotal {
+  day: string;
+  prompts: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}
+
+export interface UsageResponse {
+  from: string;
+  to: string;
+  day?: string;
+  rows: DailyUsage[];
+  days: UsageDayTotal[];
+  total: {
+    prompts: number;
+    inputTokens: number;
+    outputTokens: number;
+    costUsd: number;
+  };
+  actors: number[];
+  projects: string[];
+}
+
+export interface OpenCodeSkillInfo {
+  id: string;
+  name: string;
+  description: string;
+  path: string;
+  relativePath: string;
+  updatedAt: number;
+  size: number;
+  enabled: boolean;
+  valid: boolean;
+  error: string | null;
+  content: string;
+}
+
+export interface OpenCodeResourcesSnapshot {
+  configDir: string;
+  configFile: string;
+  hash: string;
+  servers: Record<string, Record<string, unknown>>;
+  skills: {
+    managedDir: string;
+    sources: string[];
+    installed: OpenCodeSkillInfo[];
+  };
+}
+
+export interface OpenCodeResourceMutation {
+  resources: OpenCodeResourcesSnapshot;
+  backup: string | null;
+  reload: OpenCodeReloadResult;
+}
+
 export interface DailyUsage {
   day: string;
   actorQq: number | null;
@@ -174,17 +239,46 @@ export interface ConfigSnapshot {
   warnings: string[];
 }
 
+export interface ConfigReloadResult {
+  ok: boolean;
+  applied: string[];
+  restartRequired: string[];
+  warnings: string[];
+  error?: string;
+}
+
 export interface ConfigSaveResult extends ConfigSnapshot {
   backup: string | null;
   applied: string[];
   restartRequired: string[];
-  reload: {
-    ok: boolean;
-    applied: string[];
-    restartRequired: string[];
-    warnings: string[];
-    error?: string;
-  };
+  reload: ConfigReloadResult;
+}
+
+export interface TriggerScopeConfig {
+  mention: boolean;
+  reply_to_bot: boolean;
+  keywords: string[];
+  cooldown_ms: number;
+  max_per_hour: number | null;
+}
+
+export interface TriggersConfig {
+  group: TriggerScopeConfig;
+  private: TriggerScopeConfig;
+}
+
+export interface TriggerSnapshot {
+  triggers: TriggersConfig;
+  hash: string;
+  path: string;
+  warnings: string[];
+}
+
+export interface TriggerSaveResult extends TriggerSnapshot {
+  backup: string | null;
+  applied: string[];
+  restartRequired: string[];
+  reload: ConfigReloadResult;
 }
 
 export type PromptOwner = "core" | "plugin" | "user";

@@ -1,4 +1,4 @@
-import { Blocks, PackageOpen, PlugZap, Upload } from "lucide-react";
+import { HelpCircle, PlugZap, ShieldAlert, Upload } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/api/client";
@@ -9,12 +9,18 @@ import type {
   PluginOptionsSaveResult,
   PluginOptionsSnapshot,
 } from "@/api/types";
-import { EmptyState, ErrorState, LoadingState } from "@/components/common/data-state";
+import {
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  StaleQueryBanner,
+} from "@/components/common/data-state";
 import { PageHeader } from "@/components/common/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { useApiQuery } from "@/hooks/use-api-query";
+import { Card, CardContent } from "@/components/ui/card";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useApiInvalidate, useApiQuery } from "@/hooks/use-api-query";
 import { InstallPluginDialog } from "./components/install-plugin-dialog";
 import { PluginCard } from "./components/plugin-card";
 import { type ConfigDialogState, PluginOptionsDialog } from "./components/plugin-options-dialog";
@@ -27,8 +33,17 @@ function actionWarnings(result: PluginActionResult): string[] {
   return [...warnings].filter((warning) => warning !== result.plugin.error);
 }
 
+const BOUNDARY_NOTES = [
+  ["可信代码", "插件代码以主进程权限运行，请只安装可信来源。"],
+  ["管理员安装", "只有已登录管理员可以上传 ZIP 或注册本地目录。"],
+  ["自包含包", "不执行 npm install、构建或安装脚本，依赖需自行打包。"],
+  ["目录隔离", "托管代码位于 .managed/<id>，插件数据保留在 plugins_dir/<id>。"],
+];
+
 export function PluginsPage() {
-  const { data, error, loading, refresh } = useApiQuery<MetaInfo>("/meta");
+  const query = useApiQuery<MetaInfo>("/meta");
+  const invalidate = useApiInvalidate();
+  const { data, error, loading, refresh } = query;
   const [busy, setBusy] = useState<string | null>(null);
   const [config, setConfig] = useState<ConfigDialogState | null>(null);
   const [configBusy, setConfigBusy] = useState(false);
@@ -87,7 +102,7 @@ export function PluginsPage() {
           : "插件配置已保存并热加载",
       );
       setConfig(null);
-      await refresh(true);
+      await invalidate(["/meta", "/overview", "/config", "/audit"]);
     } catch (caught) {
       updateConfig({ error: errorMessage(caught) });
     } finally {
@@ -100,7 +115,7 @@ export function PluginsPage() {
     try {
       await api.put(`/plugins/${encodeURIComponent(plugin.id)}/enabled`, { enabled });
       toast.success(enabled ? `${plugin.name} 已启用` : `${plugin.name} 已禁用`);
-      await refresh(true);
+      await invalidate(["/meta", "/overview", "/config", "/audit"]);
     } catch (caught) {
       toast.error(errorMessage(caught));
     } finally {
@@ -115,7 +130,7 @@ export function PluginsPage() {
       const result = await api.post<PluginActionResult>(
         `/plugins/${encodeURIComponent(plugin.id)}/${action}`,
       );
-      await refresh(true);
+      await invalidate(["/meta", "/overview", "/config", "/audit"]);
       const warnings = actionWarnings(result);
       const suffix = warnings.length > 0 ? `；${warnings.join("；")}` : "";
       if (result.plugin.status === "failed") {
@@ -135,7 +150,7 @@ export function PluginsPage() {
   };
 
   if (loading && data === null) return <LoadingState rows={4} />;
-  if (error !== null && data === null)
+  if (error !== null && data === null) {
     return (
       <ErrorState
         message={error}
@@ -146,20 +161,46 @@ export function PluginsPage() {
         }
       />
     );
+  }
   if (data === null) return null;
 
   const pluginData = data.plugins;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
-        title="插件"
-        description="插件使用独立 manifest、数据目录和命令；失败插件不会影响核心。"
+        description="管理已安装扩展、配置与页面。插件失败不会影响核心服务。"
         actions={
           <>
             <Badge variant="outline">
               {pluginData.loaded}/{pluginData.total} 已加载
             </Badge>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="插件安全说明"
+                  title="插件安全说明"
+                >
+                  <HelpCircle />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-80 p-4">
+                <p className="flex items-center gap-2 text-sm font-semibold">
+                  <ShieldAlert className="size-4 text-[var(--warning)]" aria-hidden="true" />
+                  插件安全边界
+                </p>
+                <ul className="mt-2 space-y-2 text-xs leading-5 text-muted-foreground">
+                  {BOUNDARY_NOTES.map(([title, description]) => (
+                    <li key={title}>
+                      <span className="font-medium text-foreground">{title}：</span>
+                      {description}
+                    </li>
+                  ))}
+                </ul>
+              </PopoverContent>
+            </Popover>
             <Button size="sm" onClick={() => setInstallOpen(true)}>
               <Upload /> 安装插件
             </Button>
@@ -167,27 +208,18 @@ export function PluginsPage() {
         }
       />
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Blocks className="size-4" /> 已安装插件
-          </CardTitle>
-          <CardDescription>{pluginData.message}</CardDescription>
-        </CardHeader>
-        <CardContent>
+      <StaleQueryBanner query={query} label="插件状态可能已过期" />
+
+      <Card density="compact">
+        <CardContent className="px-3 pb-3">
           {pluginData.plugins.length === 0 ? (
             <EmptyState
               title="还没有插件"
-              description="上传一个自包含 ZIP，或注册本地插件目录。插件代码会以 bridge 进程权限运行，没有沙箱。"
-              icon={<PlugZap className="size-5" />}
-              action={
-                <Button size="sm" onClick={() => setInstallOpen(true)}>
-                  <Upload /> 安装插件
-                </Button>
-              }
+              description="点击右上角「安装插件」上传 ZIP 或注册本地插件目录。"
+              icon={<PlugZap />}
             />
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               {pluginData.plugins.map((plugin) => (
                 <PluginCard
                   key={plugin.id}
@@ -206,34 +238,6 @@ export function PluginsPage() {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <PackageOpen className="size-4" /> 插件边界
-          </CardTitle>
-          <CardDescription>插件信任与安装边界。</CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-3 text-sm md:grid-cols-2">
-          {[
-            ["可信代码，无沙箱", "插件代码以 bridge 进程权限运行，WebUI 不提供隔离。"],
-            ["WebUI 上传仅管理员可用", "只有已登录管理员能上传 ZIP 或注册本地插件目录。"],
-            [
-              "不自动安装 npm 依赖、不执行构建/安装脚本",
-              "插件包必须自带已构建入口；运行时依赖需要自行 bundle。",
-            ],
-            [
-              "插件数据与代码目录分离",
-              "托管代码位于 .managed/<id>，插件数据保留在 plugins_dir/<id>。",
-            ],
-          ].map(([title, description]) => (
-            <div key={title} className="rounded-lg border p-3">
-              <p className="font-medium">{title}</p>
-              <p className="mt-1 text-xs leading-5 text-muted-foreground">{description}</p>
-            </div>
-          ))}
-        </CardContent>
-      </Card>
-
       <PluginOptionsDialog
         state={config}
         busy={configBusy}
@@ -246,7 +250,7 @@ export function PluginsPage() {
         open={installOpen}
         onOpenChange={setInstallOpen}
         onInstalled={async () => {
-          await refresh(true);
+          await invalidate(["/meta", "/overview", "/config", "/audit"]);
         }}
       />
 
@@ -258,7 +262,7 @@ export function PluginsPage() {
         }}
         onUninstalled={async () => {
           setUninstallTarget(null);
-          await refresh(true);
+          await invalidate(["/meta", "/overview", "/config", "/audit"]);
         }}
       />
     </div>

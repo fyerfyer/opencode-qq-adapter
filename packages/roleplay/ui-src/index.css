@@ -9,6 +9,13 @@ body,
   min-height: 100%;
 }
 
+#root {
+  min-height: 100svh;
+}
+
 body {
   overflow-x: hidden;
+  background-color: var(--background);
+  background-image: var(--aurora);
+  background-attachment: fixed;
 }

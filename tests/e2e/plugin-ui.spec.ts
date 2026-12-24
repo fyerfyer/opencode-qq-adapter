@@ -9,7 +9,7 @@ async function login(page: Page): Promise<void> {
     await password.fill(PASSWORD);
     await page.getByRole("button", { name: "进入管理台" }).click();
   }
-  await expect(page.getByRole("link", { name: "插件" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "插件管理" })).toBeVisible();
 }
 
 test("third-party iframe uses the bridge and is isolated from the admin page", async ({ page }) => {
@@ -60,7 +60,7 @@ test("third-party iframe uses the bridge and is isolated from the admin page", a
   });
 
   const before = await target?.evaluate(() => document.documentElement.classList.contains("dark"));
-  await page.getByRole("button", { name: "切换主题" }).click();
+  await page.getByRole("button", { name: "切换主题", exact: true }).click();
   await expect
     .poll(() =>
       target?.evaluate(() => ({
