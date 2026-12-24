@@ -88,8 +88,8 @@ interface EventRow {
 
 /**
  * Raw transcript + derivation audit. The store is namespace-agnostic: callers
- * pass a persona/project/plugin namespace plus a chat scope. Domain policy such
- * as persona bindings and consolidation prompts lives outside this package.
+ * pass a domain namespace plus a scope. Domain policy such as bindings and
+ * consolidation prompts lives outside this package.
  */
 export class TranscriptStore {
   readonly #db: Database.Database;
@@ -345,11 +345,7 @@ export class TranscriptStore {
     return row.id;
   }
 
-  messagesTail(input: {
-    chatKey: string;
-    namespace: string;
-    limit: number;
-  }): MemoryMessage[] {
+  messagesTail(input: { chatKey: string; namespace: string; limit: number }): MemoryMessage[] {
     const limit = Math.max(0, Math.floor(input.limit));
     if (limit === 0) return [];
     const rows = this.#db
@@ -457,9 +453,7 @@ export class TranscriptStore {
 
   countMemoryEvents(scope: string, namespace: string): number {
     const row = this.#db
-      .prepare(
-        "SELECT COUNT(*) AS total FROM memory_events WHERE namespace = ? AND scope = ?",
-      )
+      .prepare("SELECT COUNT(*) AS total FROM memory_events WHERE namespace = ? AND scope = ?")
       .get(namespace, scope) as { total: number };
     return row.total;
   }

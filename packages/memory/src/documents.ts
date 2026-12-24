@@ -1,14 +1,5 @@
 import { randomBytes } from "node:crypto";
-import {
-  mkdir,
-  readFile,
-  readdir,
-  rename,
-  rm,
-  stat,
-  unlink,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 export type MemoryDocKind = "user" | "scene";
@@ -22,9 +13,9 @@ export interface MemoryDocKindConfig {
 }
 
 export interface MemoryDocRef {
-  /** Opaque namespace, e.g. a persona, project or plugin id. */
+  /** Opaque namespace, e.g. a domain or plugin id. */
   namespace: string;
-  /** Chat/scope key, e.g. `private:1` or `group:2`. */
+  /** Scope key, e.g. a chat or topic id. */
   scope: string;
   actorQq: number;
 }
@@ -435,6 +426,32 @@ export function sceneForPrompt(
   config: MemoryDocumentConfig,
 ): string {
   return docForPrompt(content, maxChars, "scene", config);
+}
+
+export interface DocumentSearchLine {
+  section: string;
+  line: string;
+}
+
+/** Case-insensitive substring search over non-empty document lines. */
+export function searchDocumentLines(
+  content: string,
+  query: string,
+  kind: MemoryDocKind,
+  config: MemoryDocumentConfig,
+): DocumentSearchLine[] {
+  const needle = query.trim().toLowerCase();
+  if (needle.length === 0 || content.trim().length === 0) return [];
+  const document = parseDocument(content, kind, config);
+  const result: DocumentSearchLine[] = [];
+  for (const [section, lines] of document.sections) {
+    for (const line of lines) {
+      if (line.toLowerCase().includes(needle)) {
+        result.push({ section, line: line.trim() });
+      }
+    }
+  }
+  return result;
 }
 
 export function defaultTitle(kind: MemoryDocKind, config: MemoryDocumentConfig): string {
