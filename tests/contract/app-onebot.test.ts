@@ -428,6 +428,11 @@ describe("Application + OneBot port contract", () => {
       requestId: "per_1",
       decision: "once",
     });
+    await waitFor(
+      () => onebot.texts().some((text) => text.includes("已批准")),
+      3000,
+      "approval confirmation",
+    );
     expect(onebot.texts().some((text) => text.includes("已批准"))).toBe(true);
 
     agent.complete(sessionId);

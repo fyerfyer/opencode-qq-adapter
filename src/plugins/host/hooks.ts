@@ -293,6 +293,7 @@ export class PluginHooksDispatcher {
       durationMs: Math.max(0, this.#now() - active.record.startedAt),
       userText: active.rawText ?? active.message.text,
       quote: active.message.quote === undefined ? null : toPluginQuote(active.message.quote),
+      ...(active.message.trigger !== undefined ? { trigger: { ...active.message.trigger } } : {}),
       replyText: active.replyText ?? null,
     };
 

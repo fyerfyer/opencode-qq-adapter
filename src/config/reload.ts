@@ -10,7 +10,7 @@ export interface ConfigReloadResult {
 
 type MutableRecord = Record<string, unknown>;
 
-const RECORD_SECTIONS = ["users", "projects", "plugins"] as const;
+const RECORD_SECTIONS = ["users", "groups", "projects", "plugins"] as const;
 const IN_PLACE_SECTIONS = [
   "security",
   "features",
@@ -46,6 +46,12 @@ export function applyHotConfig(
   if (current.default_project !== next.default_project) {
     current.default_project = next.default_project;
     applied.push("default_project");
+  }
+
+  if (!sameJson(current.triggers, next.triggers)) {
+    if (next.triggers === undefined) delete current.triggers;
+    else current.triggers = next.triggers;
+    applied.push("triggers");
   }
 
   const prettyChanged = current.logging.pretty !== next.logging.pretty;

@@ -1,6 +1,16 @@
-import type { QuotedMessage } from "../domain/message.js";
+import type { MessageTrigger, QuotedMessage } from "../domain/message.js";
 
 export const QUOTE_TEXT_MAX_CHARS = 2000;
+
+/** Lightweight activation metadata injected before the user's prompt. */
+export function formatTriggerPrompt(trigger: MessageTrigger | undefined): string {
+  if (trigger === undefined) return "";
+  const attrs = [`type="${escapeXmlAttr(trigger.type)}"`];
+  if (trigger.keyword !== undefined && trigger.keyword.length > 0) {
+    attrs.push(`keyword="${escapeXmlAttr(trigger.keyword)}"`);
+  }
+  return `<qq_trigger ${attrs.join(" ")} />`;
+}
 
 /**
  * The quoted message is user-provided context. Make that explicit so a model

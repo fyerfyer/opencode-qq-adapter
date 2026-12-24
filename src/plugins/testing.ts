@@ -49,6 +49,8 @@ export interface PluginHarnessOptions<TOptions = Record<string, unknown>> {
   config?: TOptions;
   /** Optional fake for `context.agent.complete`. */
   agent?: PluginAgent;
+  /** Configured owner QQ numbers exposed through the context. */
+  ownerQqs?: readonly number[];
 }
 
 export interface RunCommandOptions {
@@ -196,6 +198,7 @@ export async function createPluginHarness<TOptions = Record<string, unknown>>(
     },
     config,
     dataDir,
+    ownerQqs: options.ownerQqs ?? [10001],
     logger,
     storage: new PluginDataStorage(dataDir),
     commands: commandsApi,

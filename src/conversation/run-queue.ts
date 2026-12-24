@@ -65,6 +65,7 @@ export function encodeRunPayload(input: {
     ...(message.replyToId !== undefined ? { replyToId: message.replyToId } : {}),
     ...(message.quote !== undefined ? { quote: message.quote } : {}),
     ...(message.unsupported !== undefined ? { unsupported: message.unsupported } : {}),
+    ...(message.trigger !== undefined ? { trigger: message.trigger } : {}),
   };
   return JSON.stringify({
     message: sanitized,
@@ -236,6 +237,15 @@ function parseMessage(value: Record<string, unknown>): IncomingMessage | null {
     message.unsupported = value.unsupported.filter(
       (item): item is string => typeof item === "string",
     );
+  }
+  if (isRecord(value.trigger)) {
+    const type = value.trigger.type;
+    if (type === "mention" || type === "reply" || type === "keyword" || type === "command") {
+      message.trigger = {
+        type,
+        ...(typeof value.trigger.keyword === "string" ? { keyword: value.trigger.keyword } : {}),
+      };
+    }
   }
   return message;
 }

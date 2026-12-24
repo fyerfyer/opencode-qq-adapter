@@ -130,6 +130,9 @@ describe("PluginHost", () => {
     expect(await host.dispatchCommand(command("fx-hello"))).toBe(true);
     await waitFor(() => onebot.texts().includes("fixture-hello"), 1000, "fx-hello reply");
 
+    expect(await host.dispatchCommand(command("fx-owners"))).toBe(true);
+    await waitFor(() => onebot.texts().includes("20000"), 1000, "ownerQqs reply");
+
     expect(await host.dispatchCommand(command("fx-repeat", { args: ["a", "b"] }))).toBe(true);
     await waitFor(() => onebot.texts().includes("a b"), 1000, "alias reply");
   });

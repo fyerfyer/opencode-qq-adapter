@@ -207,6 +207,10 @@ const qqSchema = z
     progress_delay_ms: z.number().int().min(0).max(600000).default(3000),
     /** Refresh the transient progress message at this interval; 0 disables. */
     progress_interval_ms: z.number().int().min(0).max(600000).default(30000),
+    /** Total attempts per outbound message (including the first). */
+    outbound_max_attempts: z.number().int().min(1).max(10).default(3),
+    /** Delay between outbound retries. */
+    outbound_retry_delay_ms: z.number().int().min(0).max(60000).default(500),
   })
   .strict()
   .prefault({});
@@ -222,6 +226,43 @@ const storageSchema = z
   })
   .strict()
   .prefault({});
+
+export const groupPolicySchema = z
+  .object({
+    /** Set false to ignore the whole group. */
+    enabled: z.boolean().default(true),
+    /** QQ numbers allowed in this group; `*` allows every configured user. */
+    allowed_users: z
+      .array(z.string().regex(/^\d+$|^\*$/, "allowed_users entries must be QQ numbers or *"))
+      .default(["*"]),
+  })
+  .strict();
+
+export const groupsSchema = z
+  .record(z.string().regex(/^\d+$/, "group IDs must be numeric"), groupPolicySchema)
+  .prefault({});
+
+export const triggerScopeSchema = z
+  .object({
+    mention: z.boolean().default(true),
+    reply_to_bot: z.boolean().default(true),
+    keywords: z
+      .array(z.string().trim().min(1))
+      .default([])
+      .transform((items) => [...new Set(items)]),
+    cooldown_ms: z.number().int().min(0).default(0),
+    /** Hourly trigger cap per scope; null/omitted means unlimited. */
+    max_per_hour: z.number().int().min(0).nullable().default(null),
+  })
+  .strict()
+  .prefault({});
+
+export const triggersSchema = z
+  .object({
+    group: triggerScopeSchema,
+    private: triggerScopeSchema,
+  })
+  .strict();
 
 export const pluginConfigSchema = z
   .object({
@@ -303,6 +344,8 @@ const configObjectSchema = z
     users: z
       .record(z.string().regex(/^\d+$/, "user IDs must be numeric QQ numbers"), userSchema)
       .prefault({}),
+    groups: groupsSchema,
+    triggers: triggersSchema.optional(),
     projects: z
       .record(
         z
@@ -336,3 +379,7 @@ export type AppConfig = z.infer<typeof configSchema>;
 export type ProjectConfig = z.infer<typeof projectSchema>;
 export type UserConfig = z.infer<typeof userSchema>;
 export type PluginConfig = z.infer<typeof pluginConfigSchema>;
+
+export type TriggerScopeConfig = z.infer<typeof triggerScopeSchema>;
+export type TriggersConfig = z.infer<typeof triggersSchema>;
+export type GroupPolicyConfig = z.infer<typeof groupPolicySchema>;

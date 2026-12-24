@@ -35,6 +35,7 @@ import type {
 
 export interface PluginContextServices {
   config: AppConfig;
+  ownerQqs: readonly number[];
   sender: MessageSender;
   logger: Logger;
   reservedCommands: Set<string>;
@@ -206,6 +207,7 @@ export function createPluginContext(
     manifest,
     config: options,
     dataDir: instance.dataDir,
+    ownerQqs: [...services.ownerQqs],
     logger,
     storage,
     commands,

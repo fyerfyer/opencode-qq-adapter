@@ -130,6 +130,7 @@ export function toPluginMessage(message: IncomingMessage): PluginMessage {
     ...(message.replyToId !== undefined ? { replyToId: message.replyToId } : {}),
     ...(message.quote !== undefined ? { quote: toPluginQuote(message.quote) } : {}),
     mentionsBot: message.mentionsBot,
+    ...(message.trigger !== undefined ? { trigger: { ...message.trigger } } : {}),
     receivedAt: message.receivedAt,
   };
 }

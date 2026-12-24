@@ -61,6 +61,16 @@ export default definePlugin<FixtureOptions>({
 
     context.commands.register(
       defineCommand({
+        name: "fx-owners",
+        roles: ["owner"],
+        handler() {
+          return context.ownerQqs.join(",");
+        },
+      }),
+    );
+
+    context.commands.register(
+      defineCommand({
         name: "fx-private",
         chats: ["private"],
         handler() {
@@ -136,6 +146,7 @@ export default definePlugin<FixtureOptions>({
           status: run.status,
           error: run.error,
           quote: run.quote,
+          trigger: run.trigger ?? null,
         });
       },
       async onConfigReload(reload) {

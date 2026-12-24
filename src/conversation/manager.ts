@@ -14,7 +14,7 @@ import { RunExecutor } from "./executor.js";
 import { KeyedMutex } from "./keyed-mutex.js";
 import { ConversationMaintenance } from "./maintenance.js";
 import { ConversationPreferences } from "./preferences.js";
-import { formatQuotePromptWithinBudget } from "./prompt-context.js";
+import { formatQuotePromptWithinBudget, formatTriggerPrompt } from "./prompt-context.js";
 import { RunRecovery } from "./recovery.js";
 import { SqliteRunQueue } from "./run-queue.js";
 import { RunScheduler } from "./scheduler.js";
@@ -259,6 +259,10 @@ export class ConversationManager {
       inputMessage.text.length,
       this.#config.security.max_prompt_chars,
     );
+    const triggerPrefix = formatTriggerPrompt(inputMessage.trigger);
+    const contextPrefix = [triggerPrefix, quotePrefix]
+      .filter((part) => part.length > 0)
+      .join("\n\n");
     if (this.#plugins !== undefined) {
       const resolved = await this.#plugins.resolveProfile(inputMessage, projectId);
       profile = resolved.profile;
@@ -266,7 +270,7 @@ export class ConversationManager {
         inputMessage,
         projectId,
         profile,
-        quotePrefix,
+        contextPrefix,
       );
       if (injected.modified) {
         message = { ...inputMessage, text: injected.text };
@@ -277,16 +281,16 @@ export class ConversationManager {
             plugins: injected.plugins,
             truncated: injected.truncated,
             injectedChars: injected.injectedChars,
-            coreChars: quotePrefix.length,
+            coreChars: contextPrefix.length,
           },
-          pluginContext ? "Plugin prompt context injected" : "Core quote context injected",
+          pluginContext ? "Plugin prompt context injected" : "Core context injected",
         );
       }
     }
-    if (message === inputMessage && quotePrefix.length > 0) {
+    if (message === inputMessage && contextPrefix.length > 0) {
       message = {
         ...inputMessage,
-        text: `${quotePrefix}\n\n${inputMessage.text}`,
+        text: `${contextPrefix}\n\n${inputMessage.text}`,
       };
     }
 

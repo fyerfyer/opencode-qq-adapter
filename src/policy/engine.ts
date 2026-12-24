@@ -4,6 +4,9 @@ import type { IncomingMessage } from "../domain/message.js";
 
 export type DenyReason =
   | "unknown_user"
+  | "group_not_allowed"
+  | "group_disabled"
+  | "group_user_not_allowed"
   | "project_not_allowed"
   | "project_not_found"
   | "hidden_project"
@@ -28,8 +31,7 @@ export interface ProjectOptions {
 /**
  * Minimal user-centric authorization: who may use the bot and which targets
  * they can talk to. Tool/command/file permissions live in OpenCode agents.
- * Groups are deliberately not part of this model: one QQ account has the same
- * target access in private chats and groups.
+ * Optional `groups` restricts which groups and members may use the bot.
  */
 export class PolicyEngine {
   readonly #config: AppConfig;
@@ -50,6 +52,25 @@ export class PolicyEngine {
     const actor = this.actor(message.userId);
     if (actor === null) {
       return { allowed: false, actor: null, reason: "unknown_user" };
+    }
+    if (message.chat.type === "group" && message.chat.groupId !== undefined) {
+      const groupId = String(message.chat.groupId);
+      const configured = Object.keys(this.#config.groups).length > 0;
+      if (configured) {
+        const group = this.#config.groups[groupId];
+        if (group === undefined) {
+          return { allowed: false, actor, reason: "group_not_allowed" };
+        }
+        if (!group.enabled) {
+          return { allowed: false, actor, reason: "group_disabled" };
+        }
+        if (
+          !group.allowed_users.includes("*") &&
+          !group.allowed_users.includes(String(message.userId))
+        ) {
+          return { allowed: false, actor, reason: "group_user_not_allowed" };
+        }
+      }
     }
     return { allowed: true, actor, reason: null };
   }

@@ -233,6 +233,7 @@ export class PluginHost {
   ): ReturnType<typeof createPluginContext> {
     return createPluginContext(instance, options, {
       config: this.#config,
+      ownerQqs: ownerQqs(this.#config),
       sender: this.#sender,
       logger: this.#logger,
       reservedCommands: this.#reserved,
@@ -297,4 +298,11 @@ export class PluginHost {
   #pluginLogger(instance: Parameters<typeof createPluginContext>[0]): PluginLogger {
     return this.#logger.child({ pluginId: instance.id });
   }
+}
+
+function ownerQqs(config: AppConfig): number[] {
+  return Object.entries(config.users)
+    .filter(([, user]) => user.role === "owner")
+    .map(([qq]) => Number(qq))
+    .filter((qq) => Number.isFinite(qq) && qq > 0);
 }

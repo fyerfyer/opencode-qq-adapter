@@ -2,6 +2,7 @@ import { isChatProjectId } from "../chat/project.js";
 import type { IncomingMessage } from "../domain/message.js";
 import { parseCommand } from "../domain/message.js";
 import type { PluginRole } from "../plugins/sdk.js";
+import { TriggerMatcher } from "../triggers/matcher.js";
 import { createCommands } from "./commands.js";
 import { errorMessage } from "./format.js";
 import type { CommandContext, CommandHandler, RouterDeps } from "./types.js";
@@ -10,10 +11,12 @@ import type { CommandContext, CommandHandler, RouterDeps } from "./types.js";
 export class MessageRouter {
   readonly #deps: RouterDeps;
   readonly #commands: Map<string, CommandHandler>;
+  readonly #triggers: TriggerMatcher;
 
   constructor(deps: RouterDeps) {
     this.#deps = deps;
     this.#commands = createCommands(deps);
+    this.#triggers = new TriggerMatcher(deps.config);
   }
 
   async handle(message: IncomingMessage): Promise<void> {
@@ -35,22 +38,10 @@ export class MessageRouter {
     }
 
     // Approval replies are allowed without an @ mention in groups when they
-    // quote the approval prompt; otherwise group mention rules still apply.
+    // quote the approval prompt; otherwise trigger rules still apply.
     if (await this.#deps.approvals.handleTextReply(message)) return;
 
     const command = parseCommand(message.text);
-    if (message.chat.type === "group") {
-      if (
-        command === undefined &&
-        this.#deps.policy.isGroupMentionRequired() &&
-        !message.mentionsBot &&
-        // Replying to a recent bot message is an explicit directed action.
-        !this.#deps.quotes.isKnownOutbound(message)
-      ) {
-        return;
-      }
-    }
-
     if (command !== undefined) {
       await this.#dispatch(
         command.name,
@@ -64,7 +55,34 @@ export class MessageRouter {
       return;
     }
 
-    await this.#handlePrompt(message);
+    const trigger = this.#triggers.evaluate(message, {
+      isBotReply: this.#deps.quotes.isKnownOutbound(message),
+    });
+    if (!trigger.triggered) {
+      if (trigger.reason === "cooldown" || trigger.reason === "hourly_limit") {
+        this.#deps.audit.record({
+          ts: Date.now(),
+          actorQq: message.userId,
+          chatKey: message.chat.chatKey,
+          projectId: null,
+          action: "trigger.limited",
+          detail: { reason: trigger.reason },
+        });
+      }
+      this.#deps.logger.debug(
+        {
+          qq: message.userId,
+          chatKey: message.chat.chatKey,
+          reason: trigger.reason,
+        },
+        "Message did not match trigger rules",
+      );
+      return;
+    }
+
+    await this.#handlePrompt(
+      trigger.trigger !== undefined ? { ...message, trigger: trigger.trigger } : message,
+    );
   }
 
   async #dispatch(name: string, context: CommandContext, actorRole: PluginRole): Promise<void> {
@@ -233,6 +251,7 @@ export class MessageRouter {
         queued: submitted.queued,
         textLength: text.length,
         images: images.length,
+        trigger: message.trigger ?? null,
       },
     });
   }

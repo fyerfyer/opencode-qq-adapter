@@ -89,6 +89,11 @@ export interface PluginQuotedMessage {
   unavailableReason?: string;
 }
 
+export interface PluginMessageTrigger {
+  type: "mention" | "reply" | "keyword" | "command";
+  keyword?: string;
+}
+
 export interface PluginMessage {
   id: string;
   chat: PluginChat;
@@ -100,6 +105,7 @@ export interface PluginMessage {
   /** Resolved content of `replyToId`; absent for non-replies. */
   quote?: PluginQuotedMessage;
   mentionsBot: boolean;
+  trigger?: PluginMessageTrigger;
   receivedAt: number;
 }
 
@@ -268,6 +274,8 @@ export interface PluginRunContext {
   userText: string;
   /** Quoted message resolved for this run, if the user replied to one. */
   quote: PluginQuotedMessage | null;
+  /** Trigger metadata when core triggers activated this run. */
+  trigger?: PluginMessageTrigger;
   /** Final assistant text sent to QQ, when the run completed. */
   replyText: string | null;
 }
@@ -443,6 +451,8 @@ export interface PluginContext<TOptions = Record<string, unknown>> {
   manifest: Readonly<PluginManifest>;
   config: TOptions;
   dataDir: string;
+  /** Configured owner QQ numbers, for plugins that must target owners explicitly. */
+  ownerQqs: readonly number[];
   logger: PluginLogger;
   storage: PluginStorage;
   commands: PluginCommands;

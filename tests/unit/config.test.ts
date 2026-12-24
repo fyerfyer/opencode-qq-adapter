@@ -46,6 +46,75 @@ default_project: demo
     expect(loaded.warnings.some((warning) => warning.includes("self_id"))).toBe(false);
   });
 
+  it("parses optional triggers with per-scope defaults", async () => {
+    const root = await workspace();
+    const path = await writeConfig(
+      root,
+      `
+version: 2
+onebot:
+  url: ws://127.0.0.1:3001
+  access_token: token
+triggers:
+  group:
+    keywords: ["小助手"]
+    cooldown_ms: 120000
+    max_per_hour: 20
+projects:
+  demo:
+    path: ./project
+`,
+    );
+    const loaded = await loadConfig(path, { env: {} });
+    expect(loaded.config.triggers?.group).toEqual({
+      mention: true,
+      reply_to_bot: true,
+      keywords: ["小助手"],
+      cooldown_ms: 120000,
+      max_per_hour: 20,
+    });
+    expect(loaded.config.triggers?.private).toEqual({
+      mention: true,
+      reply_to_bot: true,
+      keywords: [],
+      cooldown_ms: 0,
+      max_per_hour: null,
+    });
+    expect(loaded.config.qq.outbound_max_attempts).toBe(3);
+    expect(loaded.config.qq.outbound_retry_delay_ms).toBe(500);
+  });
+
+  it("trims and dedupes trigger keywords while rejecting blank keywords", async () => {
+    const root = await workspace();
+    const base = `
+version: 2
+onebot:
+  url: ws://127.0.0.1:3001
+  access_token: token
+projects:
+  demo:
+    path: ./project
+`;
+    const path = await writeConfig(
+      root,
+      `${base}triggers:
+  group:
+    keywords: [" 小助手 ", "小助手", "Bot", "Bot"]
+`,
+    );
+    const loaded = await loadConfig(path, { env: {} });
+    expect(loaded.config.triggers?.group.keywords).toEqual(["小助手", "Bot"]);
+
+    const blank = await writeConfig(
+      root,
+      `${base}triggers:
+  group:
+    keywords: ["   "]
+`,
+    );
+    await expect(loadConfig(blank, { env: {} })).rejects.toMatchObject({ code: "schema" });
+  });
+
   it("parses the checked-in example config without removed fields", async () => {
     const path = fileURLToPath(new URL("../../config/config.example.yaml", import.meta.url));
     const loaded = await loadConfig(path, { env: {}, checkPaths: false });
@@ -344,7 +413,7 @@ plugins:
     });
   });
 
-  it("rejects the old config version and removed policy/group sections", async () => {
+  it("rejects the old config version and loads optional group policy defaults", async () => {
     const root = await workspace();
     const oldVersion = await writeConfig(
       root,
@@ -375,7 +444,12 @@ projects:
     path: ./project
 `,
     );
-    await expect(loadConfig(groups, { env: {} })).rejects.toMatchObject({ code: "schema" });
+    const loaded = await loadConfig(groups, { env: {} });
+    expect(loaded.config.groups["20001"]).toMatchObject({
+      enabled: true,
+      allowed_users: ["*"],
+    });
+    expect(loaded.config.triggers).toBeUndefined();
   });
 
   it("rejects legacy write_projects and validates user projects", async () => {

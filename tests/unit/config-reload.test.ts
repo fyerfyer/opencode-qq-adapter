@@ -121,6 +121,31 @@ describe("config hot reload", () => {
     expect(current.admin.session_hours).toBe(24);
   });
 
+  it("hot-reloads triggers and group policies", async () => {
+    const { current, next } = await configs();
+    next.triggers = {
+      group: {
+        mention: true,
+        reply_to_bot: true,
+        keywords: ["bot"],
+        cooldown_ms: 1000,
+        max_per_hour: 10,
+      },
+      private: {
+        mention: true,
+        reply_to_bot: true,
+        keywords: [],
+        cooldown_ms: 0,
+        max_per_hour: null,
+      },
+    };
+    next.groups = { "30001": { enabled: true, allowed_users: ["*"] } };
+    const result = applyHotConfig(current, next);
+    expect(result.applied).toEqual(expect.arrayContaining(["triggers", "groups"]));
+    expect(current.triggers?.group.keywords).toEqual(["bot"]);
+    expect(current.groups["30001"]?.enabled).toBe(true);
+  });
+
   it("applies non-service OpenCode fields and flags service changes", async () => {
     const { current, next } = await configs();
     const oldBaseUrl = current.opencode.service.base_url;

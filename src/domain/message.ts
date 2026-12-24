@@ -30,6 +30,11 @@ export interface QuotedMessage {
 
 export type QuotedUnavailableReason = "not_found" | "not_authorized" | "fetch_failed";
 
+export interface MessageTrigger {
+  type: "mention" | "reply" | "keyword" | "command";
+  keyword?: string;
+}
+
 export interface IncomingMessage {
   /** OneBot message_id represented as a string (QQ message IDs exceed 2^53 on some clients). */
   id: string;
@@ -44,6 +49,8 @@ export interface IncomingMessage {
   /** Unsupported inbound segment types, retained for quoted-message placeholders. */
   unsupported?: string[];
   mentionsBot: boolean;
+  /** How the message activated a run, when the core triggers config was used. */
+  trigger?: MessageTrigger;
   receivedAt: number;
   raw: unknown;
 }

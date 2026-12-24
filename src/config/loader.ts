@@ -141,6 +141,8 @@ const NULLABLE_SECTIONS = new Set([
   "rate_limit",
   "budgets",
   "users",
+  "groups",
+  "triggers",
   "projects",
   "plugins",
   "notifications",
