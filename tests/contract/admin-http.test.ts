@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -20,9 +21,11 @@ afterEach(async () => {
 interface AdminHarness {
   app: App;
   baseUrl: string;
+  root: string;
   configPath: string;
   projectPath: string;
   promptRoot: string;
+  openCodeConfigDir: string;
   agent: FakeAgent;
   cookie: string;
   csrf: string;
@@ -32,6 +35,7 @@ async function startAdminApp(): Promise<AdminHarness> {
   const root = await mkdtemp(join(tmpdir(), "qq-admin-"));
   const projectPath = join(root, "project");
   const promptRoot = join(root, "prompts");
+  const openCodeConfigDir = join(root, "opencode");
   const configPath = join(root, "config.yaml");
   await import("node:fs/promises").then(({ mkdir }) => mkdir(projectPath, { recursive: true }));
   await writeFile(
@@ -81,6 +85,7 @@ async function startAdminApp(): Promise<AdminHarness> {
     configPath,
     adminPassword: ADMIN_PASSWORD,
     promptRoot,
+    openCodeConfigDir,
   });
   await app.start();
   disposers.push(async () => {
@@ -103,9 +108,11 @@ async function startAdminApp(): Promise<AdminHarness> {
   return {
     app,
     baseUrl,
+    root,
     configPath,
     projectPath,
     promptRoot,
+    openCodeConfigDir,
     agent,
     cookie,
     csrf: body.csrfToken,
@@ -668,5 +675,481 @@ describe("Admin HTTP API", () => {
     };
     expect(body.config.projects).toBe(1);
     expect(["ok", "degraded"]).toContain(body.status.status);
+  });
+
+  it("filters and paginates audit entries on the server", async () => {
+    const harness = await startAdminApp();
+    const ts = new Date(2026, 0, 5, 12, 0, 0, 0).getTime();
+    harness.app.audit.record({
+      ts,
+      actorQq: 20000,
+      chatKey: null,
+      projectId: null,
+      action: "test.alpha",
+      detail: { n: 1 },
+    });
+    harness.app.audit.record({
+      ts: ts + 1000,
+      actorQq: 20000,
+      chatKey: null,
+      projectId: null,
+      action: "test.alpha",
+      detail: { n: 2 },
+    });
+    harness.app.audit.record({
+      ts: ts + 2000,
+      actorQq: 20001,
+      chatKey: null,
+      projectId: null,
+      action: "test.beta",
+      detail: { n: 3 },
+    });
+    harness.app.audit.record({
+      ts: new Date(2026, 0, 6, 12, 0, 0, 0).getTime(),
+      actorQq: 20000,
+      chatKey: null,
+      projectId: null,
+      action: "test.alpha",
+      detail: { n: 4 },
+    });
+
+    const page = await request(
+      harness,
+      "/admin/api/audit?limit=1&offset=0&actorQq=20000&action=test.alpha&from=2026-01-05&to=2026-01-05",
+    );
+    expect(page.status).toBe(200);
+    const body = (await page.json()) as {
+      entries: Array<{ action: string; detail: { n: number } }>;
+      total: number;
+      hasMore: boolean;
+      actions: string[];
+    };
+    expect(body.total).toBe(2);
+    expect(body.entries).toHaveLength(1);
+    expect(body.entries[0]?.detail).toEqual({ n: 2 });
+    expect(body.hasMore).toBe(true);
+    expect(body.actions).toEqual(expect.arrayContaining(["test.alpha", "test.beta"]));
+
+    const second = await request(
+      harness,
+      "/admin/api/audit?limit=1&offset=1&actorQq=20000&action=test.alpha&from=2026-01-05&to=2026-01-05",
+    );
+    const secondBody = (await second.json()) as {
+      entries: Array<{ detail: { n: number } }>;
+      hasMore: boolean;
+    };
+    expect(secondBody.entries[0]?.detail).toEqual({ n: 1 });
+    expect(secondBody.hasMore).toBe(false);
+
+    const invalid = await request(harness, "/admin/api/audit?from=2026-02-30");
+    expect(invalid.status).toBe(400);
+  });
+
+  it("aggregates usage by date range with filters and day compatibility", async () => {
+    const harness = await startAdminApp();
+    harness.app.store.usage.recordPrompt("2026-01-05", 20000, "demo");
+    harness.app.store.usage.addRunUsage("2026-01-05", 20000, "demo", {
+      inputTokens: 100,
+      outputTokens: 20,
+      costUsd: 0.5,
+    });
+    harness.app.store.usage.recordPrompt("2026-01-06", 20001, "demo");
+    harness.app.store.usage.recordPrompt("2026-01-06", 20000, "other");
+
+    const range = await request(harness, "/admin/api/usage?from=2026-01-05&to=2026-01-06");
+    expect(range.status).toBe(200);
+    const body = (await range.json()) as {
+      from: string;
+      to: string;
+      rows: Array<{ day: string; actorQq: number; projectId: string; prompts: number }>;
+      days: Array<{ day: string; prompts: number }>;
+      total: { prompts: number; inputTokens: number; outputTokens: number; costUsd: number };
+      actors: number[];
+      projects: string[];
+    };
+    expect(body.from).toBe("2026-01-05");
+    expect(body.to).toBe("2026-01-06");
+    expect(body.total).toMatchObject({
+      prompts: 3,
+      inputTokens: 100,
+      outputTokens: 20,
+      costUsd: 0.5,
+    });
+    expect(body.days).toEqual([
+      expect.objectContaining({ day: "2026-01-05", prompts: 1 }),
+      expect.objectContaining({ day: "2026-01-06", prompts: 2 }),
+    ]);
+    expect(body.actors).toEqual([20000, 20001]);
+    expect(body.projects).toEqual(["demo", "other"]);
+
+    const filtered = await request(
+      harness,
+      "/admin/api/usage?from=2026-01-05&to=2026-01-06&actorQq=20000&projectId=demo",
+    );
+    const filteredBody = (await filtered.json()) as typeof body;
+    expect(filteredBody.rows).toHaveLength(1);
+    expect(filteredBody.total.prompts).toBe(1);
+
+    const compat = await request(harness, "/admin/api/usage?day=2026-01-05");
+    const compatBody = (await compat.json()) as typeof body & { day?: string };
+    expect(compatBody.day).toBe("2026-01-05");
+    expect(compatBody.total.prompts).toBe(1);
+
+    const invalid = await request(harness, "/admin/api/usage?from=2026-01-07&to=2026-01-06");
+    expect(invalid.status).toBe(400);
+  });
+
+  it("manages OpenCode MCP servers and skills with hash checks and hot reload", async () => {
+    const harness = await startAdminApp();
+    const initial = await request(harness, "/admin/api/opencode/resources");
+    expect(initial.status).toBe(200);
+    const initialBody = (await initial.json()) as {
+      configDir: string;
+      configFile: string;
+      hash: string;
+      servers: Record<string, Record<string, unknown>>;
+      skills: { managedDir: string; sources: string[]; installed: Array<{ id: string }> };
+    };
+    expect(initialBody.configDir).toBe(harness.openCodeConfigDir);
+    expect(initialBody.servers).toEqual({});
+    expect(initialBody.skills.installed).toEqual([]);
+
+    const reloadsBefore = harness.agent.reloads;
+    const saved = await request(harness, "/admin/api/opencode/mcp/local-a", {
+      method: "PUT",
+      body: {
+        config: {
+          type: "local",
+          command: ["npx", "-y", "example-mcp"],
+          environment: { API_TOKEN: "{env:MCP_TOKEN}" },
+        },
+        expectedHash: initialBody.hash,
+      },
+    });
+    expect(saved.status).toBe(200);
+    const savedBody = (await saved.json()) as {
+      resources: typeof initialBody;
+      backup: string | null;
+      reload: { ok: boolean };
+    };
+    expect(savedBody.resources.servers["local-a"]).toMatchObject({ type: "local" });
+    expect(savedBody.reload.ok).toBe(true);
+    expect(harness.agent.reloads).toBe(reloadsBefore + 1);
+
+    const conflict = await request(harness, "/admin/api/opencode/mcp/remote-a", {
+      method: "PUT",
+      body: {
+        config: { type: "remote", url: "https://mcp.example.com/mcp" },
+        expectedHash: initialBody.hash,
+      },
+    });
+    expect(conflict.status).toBe(409);
+
+    const imported = await request(harness, "/admin/api/opencode/mcp/import", {
+      method: "POST",
+      body: {
+        servers: {
+          "remote-a": { type: "remote", url: "https://mcp.example.com/mcp" },
+        },
+        expectedHash: savedBody.resources.hash,
+      },
+    });
+    expect(imported.status).toBe(200);
+    const importedBody = (await imported.json()) as { resources: typeof initialBody };
+    expect(Object.keys(importedBody.resources.servers).sort()).toEqual(["local-a", "remote-a"]);
+
+    const removed = await request(harness, "/admin/api/opencode/mcp/local-a", {
+      method: "DELETE",
+      configHash: importedBody.resources.hash,
+    });
+    expect(removed.status).toBe(200);
+    const removedBody = (await removed.json()) as { resources: typeof initialBody };
+    expect(removedBody.resources.servers["local-a"]).toBeUndefined();
+
+    const skillContent = [
+      "---",
+      "name: Demo Skill",
+      "description: Demo description",
+      "---",
+      "",
+      "Do the demo.",
+      "",
+    ].join("\n");
+    const created = await request(harness, "/admin/api/opencode/skills", {
+      method: "POST",
+      body: { id: "demo-skill", content: skillContent },
+    });
+    expect(created.status).toBe(200);
+    const createdBody = (await created.json()) as { resources: typeof initialBody };
+    expect(createdBody.resources.skills.installed[0]).toMatchObject({
+      id: "demo-skill",
+      enabled: true,
+    });
+
+    const toggled = await request(harness, "/admin/api/opencode/skills/demo-skill/enabled", {
+      method: "PUT",
+      body: { enabled: false },
+    });
+    expect(toggled.status).toBe(200);
+    const toggledBody = (await toggled.json()) as {
+      resources: { skills: { installed: Array<{ enabled: boolean }> } };
+    };
+    expect(toggledBody.resources.skills.installed[0]?.enabled).toBe(false);
+
+    const sources = await request(harness, "/admin/api/opencode/skills/sources", {
+      method: "PUT",
+      body: {
+        sources: ["./team-skills", "https://example.com/skills/"],
+        expectedHash: createdBody.resources.hash,
+      },
+    });
+    expect(sources.status).toBe(200);
+    const sourcesBody = (await sources.json()) as { resources: typeof initialBody };
+    expect(sourcesBody.resources.skills.sources).toEqual([
+      "./team-skills",
+      "https://example.com/skills/",
+    ]);
+
+    const deletedSkill = await request(harness, "/admin/api/opencode/skills/demo-skill", {
+      method: "DELETE",
+    });
+    expect(deletedSkill.status).toBe(200);
+
+    const audit = await request(harness, "/admin/api/audit?limit=50");
+    const auditBody = (await audit.json()) as {
+      entries: Array<{ action: string }>;
+    };
+    const actions = auditBody.entries.map((entry) => entry.action);
+    expect(actions).toEqual(
+      expect.arrayContaining([
+        "admin.opencode.mcp.saved",
+        "admin.opencode.mcp.imported",
+        "admin.opencode.skill.created",
+      ]),
+    );
+  });
+
+  it("reads trigger defaults and updates triggers with hashes, comments and audit", async () => {
+    const harness = await startAdminApp();
+    const withComment = `${await readFile(harness.configPath, "utf8")}\n# trigger comment stays\n`;
+    await writeFile(harness.configPath, withComment, "utf8");
+
+    const initial = await request(harness, "/admin/api/triggers");
+    expect(initial.status).toBe(200);
+    const initialBody = (await initial.json()) as {
+      triggers: {
+        group: {
+          mention: boolean;
+          reply_to_bot: boolean;
+          keywords: string[];
+          cooldown_ms: number;
+          max_per_hour: number | null;
+        };
+        private: {
+          mention: boolean;
+          reply_to_bot: boolean;
+          keywords: string[];
+          cooldown_ms: number;
+          max_per_hour: number | null;
+        };
+      };
+      hash: string;
+      path: string;
+      warnings: string[];
+    };
+    const defaults = {
+      mention: true,
+      reply_to_bot: true,
+      keywords: [],
+      cooldown_ms: 0,
+      max_per_hour: null,
+    };
+    expect(initialBody.triggers).toEqual({ group: defaults, private: defaults });
+    expect(initialBody.path).toBe(harness.configPath);
+    expect(initialBody.hash).toBe(createHash("sha256").update(withComment).digest("hex"));
+    expect(Array.isArray(initialBody.warnings)).toBe(true);
+
+    const update = await request(harness, "/admin/api/triggers", {
+      method: "PUT",
+      configHash: initialBody.hash,
+      body: {
+        triggers: {
+          group: {
+            mention: false,
+            reply_to_bot: true,
+            keywords: [" 小助手 ", "小助手", "新词"],
+            cooldown_ms: 1500,
+            max_per_hour: 5,
+          },
+          private: { keywords: [] },
+        },
+      },
+    });
+    expect(update.status).toBe(200);
+    const updateBody = (await update.json()) as typeof initialBody & {
+      backup: string | null;
+      applied: string[];
+      restartRequired: string[];
+      reload: { ok: boolean };
+    };
+    expect(updateBody.triggers.group).toEqual({
+      mention: false,
+      reply_to_bot: true,
+      keywords: ["小助手", "新词"],
+      cooldown_ms: 1500,
+      max_per_hour: 5,
+    });
+    expect(updateBody.triggers.private).toEqual(defaults);
+    expect(updateBody.hash).not.toBe(initialBody.hash);
+    expect(updateBody.path).toBe(harness.configPath);
+    expect(updateBody.backup).toEqual(expect.any(String));
+    expect(updateBody.applied).toContain("triggers");
+    expect(updateBody.restartRequired).toEqual([]);
+    expect(updateBody.reload.ok).toBe(true);
+    const source = await readFile(harness.configPath, "utf8");
+    expect(source).toContain("# trigger comment stays");
+    expect(source).toContain("小助手");
+    expect(source).toContain("cooldown_ms: 1500");
+    expect(source).toContain("max_per_hour: 5");
+
+    const second = await request(harness, "/admin/api/triggers", {
+      method: "PUT",
+      configHash: updateBody.hash,
+      body: {
+        triggers: {
+          group: { ...updateBody.triggers.group, mention: true, keywords: ["小助手"] },
+          private: {
+            ...updateBody.triggers.private,
+            reply_to_bot: false,
+            cooldown_ms: 250,
+            max_per_hour: null,
+          },
+        },
+      },
+    });
+    expect(second.status).toBe(200);
+    const secondBody = (await second.json()) as typeof updateBody;
+    expect(secondBody.triggers.group.keywords).toEqual(["小助手"]);
+    expect(secondBody.triggers.group.mention).toBe(true);
+    expect(secondBody.triggers.private.reply_to_bot).toBe(false);
+    expect(secondBody.triggers.private.cooldown_ms).toBe(250);
+    expect(secondBody.triggers.private.max_per_hour).toBeNull();
+
+    const fetched = await request(harness, "/admin/api/triggers");
+    expect(fetched.status).toBe(200);
+    const fetchedBody = (await fetched.json()) as typeof initialBody;
+    expect(fetchedBody.triggers).toEqual(secondBody.triggers);
+    expect(fetchedBody.hash).toBe(secondBody.hash);
+
+    const audit = await request(harness, "/admin/api/audit?action=admin.triggers.updated&limit=10");
+    expect(audit.status).toBe(200);
+    const auditBody = (await audit.json()) as {
+      entries: Array<{ detail: Record<string, unknown> }>;
+    };
+    expect(auditBody.entries.length).toBeGreaterThanOrEqual(2);
+    expect(auditBody.entries[0]?.detail).toMatchObject({
+      group: { mention: true, keywords: 1 },
+      private: { reply_to_bot: false, keywords: 0 },
+    });
+    expect(JSON.stringify(auditBody.entries[0]?.detail)).not.toContain("小助手");
+  });
+
+  it("rejects invalid trigger updates and stale configuration hashes", async () => {
+    const harness = await startAdminApp();
+    const initial = await request(harness, "/admin/api/triggers");
+    expect(initial.status).toBe(200);
+    const { hash } = (await initial.json()) as { hash: string };
+    const before = await readFile(harness.configPath, "utf8");
+
+    const stale = await request(harness, "/admin/api/triggers", {
+      method: "PUT",
+      configHash: "stale-hash",
+      body: { triggers: { group: { keywords: ["ok"] }, private: {} } },
+    });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ error: "config_conflict" });
+    expect(await readFile(harness.configPath, "utf8")).toBe(before);
+
+    const blank = await request(harness, "/admin/api/triggers", {
+      method: "PUT",
+      configHash: hash,
+      body: { triggers: { group: { keywords: ["   "] }, private: {} } },
+    });
+    expect(blank.status).toBe(400);
+    expect(await blank.json()).toMatchObject({ error: "invalid_request" });
+    expect(await readFile(harness.configPath, "utf8")).toBe(before);
+
+    const unknown = await request(harness, "/admin/api/triggers", {
+      method: "PUT",
+      configHash: hash,
+      body: {
+        triggers: { group: { mention: true, unexpected: true }, private: {} },
+      },
+    });
+    expect(unknown.status).toBe(400);
+    expect(await unknown.json()).toMatchObject({ error: "invalid_request" });
+    expect(await readFile(harness.configPath, "utf8")).toBe(before);
+  });
+
+  it("serves the WebUI static root and reports 503 JSON when it is not built", async () => {
+    const previousDist = process.env.OPENCODE_QQ_WEBUI_DIST;
+    const webuiRoot = await mkdtemp(join(tmpdir(), "qq-webui-http-"));
+    disposers.push(async () => {
+      if (previousDist === undefined) delete process.env.OPENCODE_QQ_WEBUI_DIST;
+      else process.env.OPENCODE_QQ_WEBUI_DIST = previousDist;
+      await rm(webuiRoot, { recursive: true, force: true });
+    });
+    process.env.OPENCODE_QQ_WEBUI_DIST = webuiRoot;
+    const harness = await startAdminApp();
+
+    for (const path of ["/admin", "/admin/", "/admin/settings"]) {
+      const response = await fetch(`${harness.baseUrl}${path}`);
+      expect(response.status).toBe(503);
+      expect(response.headers.get("content-type")).toContain("application/json");
+      expect(await response.json()).toEqual({
+        error: "webui_not_built",
+        message: "Admin WebUI 尚未构建，请先运行 pnpm build:webui 或 pnpm build。",
+      });
+    }
+
+    const indexHtml = "<!doctype html><title>webui fixture</title>";
+    await mkdir(join(webuiRoot, "assets"), { recursive: true });
+    await writeFile(join(webuiRoot, "index.html"), indexHtml, "utf8");
+    await writeFile(join(webuiRoot, "assets", "app.js"), "console.log('webui');", "utf8");
+    await writeFile(
+      join(webuiRoot, "favicon.svg"),
+      '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+      "utf8",
+    );
+
+    const index = await fetch(`${harness.baseUrl}/admin`);
+    expect(index.status).toBe(200);
+    expect(index.headers.get("content-type")).toContain("text/html");
+    expect(index.headers.get("cache-control")).toBe("no-store");
+    expect(await index.text()).toBe(indexHtml);
+
+    const spa = await fetch(`${harness.baseUrl}/admin/settings`);
+    expect(spa.status).toBe(200);
+    expect(spa.headers.get("cache-control")).toBe("no-store");
+    expect(await spa.text()).toBe(indexHtml);
+
+    const asset = await fetch(`${harness.baseUrl}/admin/assets/app.js`);
+    expect(asset.status).toBe(200);
+    expect(asset.headers.get("content-type")).toContain("javascript");
+    expect(asset.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    expect(await asset.text()).toBe("console.log('webui');");
+
+    const favicon = await fetch(`${harness.baseUrl}/admin/favicon.svg`);
+    expect(favicon.status).toBe(200);
+    expect(favicon.headers.get("content-type")).toContain("image/svg+xml");
+    expect(await favicon.text()).toContain("<svg");
+
+    const missingAsset = await fetch(`${harness.baseUrl}/admin/assets/missing.js`);
+    expect(missingAsset.status).toBe(404);
+    expect(await missingAsset.json()).toEqual({ error: "asset_not_found" });
+
+    const redirect = await fetch(`${harness.baseUrl}/favicon.ico`, { redirect: "manual" });
+    expect(redirect.status).toBe(302);
+    expect(redirect.headers.get("location")).toBe("/admin/favicon.svg");
   });
 });

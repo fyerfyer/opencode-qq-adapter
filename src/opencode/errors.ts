@@ -18,3 +18,12 @@ export class AgentVersionMismatchError extends AgentError {
     this.name = "AgentVersionMismatchError";
   }
 }
+
+export class OpenCodeReloadBusyError extends Error {
+  readonly code = "agent_config_busy";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "OpenCodeReloadBusyError";
+  }
+}

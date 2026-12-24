@@ -1,12 +1,12 @@
 import { parseDocument } from "yaml";
+import type { ConfigEditor } from "../config/editor.js";
+import { EnvEditor } from "../config/env-editor.js";
 import { defaultEnvPath } from "../config/paths.js";
 import type { AppConfig } from "../config/schema.js";
 import type { AuditEntry } from "../domain/audit.js";
 import type { AuditTrail } from "../observability/audit.js";
 import type { HealthService } from "../observability/health.js";
 import type { PluginHost } from "../plugins/host.js";
-import type { ConfigEditor } from "./config-editor.js";
-import { EnvEditor } from "./env-editor.js";
 import { AdminError } from "./errors.js";
 
 export interface ConnectionStatus {

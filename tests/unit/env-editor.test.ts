@@ -2,8 +2,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { EnvEditor } from "../../src/admin/env-editor.js";
-import { AdminError } from "../../src/admin/errors.js";
+import { EnvEditError, EnvEditor } from "../../src/config/env-editor.js";
 
 const roots: string[] = [];
 
@@ -67,13 +66,12 @@ describe("EnvEditor", () => {
     await writeFile(path, "A=1\n", "utf8");
     await expect(editor.update({ A: "2" }, "stale")).rejects.toMatchObject({
       code: "env_conflict",
-      status: 409,
     });
   });
 
   it("rejects unrepresentable values without revealing them", async () => {
     const { editor } = await tempEnv();
-    await expect(editor.update({ TOKEN: "line1\nline2" })).rejects.toBeInstanceOf(AdminError);
+    await expect(editor.update({ TOKEN: "line1\nline2" })).rejects.toBeInstanceOf(EnvEditError);
     await expect(editor.update({ TOKEN: "a'b\"c" })).rejects.toMatchObject({
       code: "env_invalid_value",
     });

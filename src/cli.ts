@@ -5,17 +5,27 @@ import { Command } from "commander";
 import semver from "semver";
 import { ADMIN_USERNAME } from "./admin/auth.js";
 import { generatePassword, hashPassword } from "./admin/password.js";
-import { adminIndexPath } from "./admin/ui.js";
 import { App } from "./app.js";
 import { ConfigError, type LoadedConfig, loadConfig } from "./config/loader.js";
 import { envFilesForConfig, loadEnvFiles, resolveConfigPath } from "./config/paths.js";
 import type { AppConfig } from "./config/schema.js";
+import { webuiIndexPath } from "./internal-http/webui-static.js";
 import { buildLogger } from "./observability/logger.js";
 import { NapCatOneBotAdapter } from "./onebot/napcat.js";
 import { OpenCodeAgent } from "./opencode/agent.js";
-import { SetupError } from "./setup/files.js";
-import { formatSetupSummary, type NapCatMode, runSetup } from "./setup/wizard.js";
+import { SetupError } from "./setup/errors.js";
+import type { NapCatMode } from "./setup/napcat-step.js";
+import { formatSetupSummary, runSetup } from "./setup/wizard.js";
 import { SqliteStore } from "./store/sqlite.js";
+import {
+  installService,
+  rebuildService,
+  restartService,
+  serviceDoctor,
+  serviceStatusText,
+  showLogs,
+} from "./systemd/commands.js";
+import { planServiceInstall } from "./systemd/plan.js";
 import { VERSION } from "./version.js";
 
 export async function runCli(argv: string[]): Promise<void> {
@@ -229,6 +239,138 @@ export async function runCli(argv: string[]): Promise<void> {
       }
     });
 
+  const serviceCommand = program
+    .command("service")
+    .description("Manage systemd user services (opencode + opencode-qq)");
+  serviceCommand
+    .command("install")
+    .description("Write/enable systemd user units and start the bridge")
+    .option("-c, --config <path>", "configuration file")
+    .option("--unit-dir <path>", "systemd user unit directory")
+    .option("--no-start", "write and enable units without starting them")
+    .option("--no-linger", "skip loginctl enable-linger")
+    .action(
+      async (options: { config?: string; unitDir?: string; start?: boolean; linger?: boolean }) => {
+        const configPath = prepareConfig(options.config);
+        const loaded = await loadOrReport(configPath, { checkPaths: false });
+        if (loaded === null) return;
+        try {
+          const plan = planServiceInstall({
+            config: loaded.config,
+            configPath,
+            ...(options.unitDir !== undefined ? { unitDir: options.unitDir } : {}),
+          });
+          const result = await installService({
+            plan,
+            ...(options.start !== undefined ? { start: options.start } : {}),
+            ...(options.linger === false ? { enableLinger: false } : {}),
+          });
+          console.log(`Installed ${plan.opencodeUnitPath}`);
+          console.log(`Installed ${plan.bridgeUnitPath}`);
+          console.log(`Node: ${plan.nodePath}`);
+          console.log(`OpenCode: ${plan.opencodePath} ${plan.opencodeArgs.join(" ")}`);
+          console.log(
+            `Linger: ${result.lingerEnabled ? "enabled" : "not enabled (check warning)"}`,
+          );
+          for (const backup of result.backups) console.log(`Backup: ${backup}`);
+          for (const warning of result.warnings) console.warn(`warning: ${warning}`);
+          console.log("Next: opencode-qq service status");
+        } catch (error) {
+          console.error(error instanceof Error ? error.message : String(error));
+          process.exitCode = 1;
+        }
+      },
+    );
+  serviceCommand
+    .command("status")
+    .description("Show systemd user service status")
+    .action(async () => {
+      try {
+        const result = await serviceStatusText();
+        console.log(result.text);
+        if (!result.active) process.exitCode = 1;
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : String(error));
+        process.exitCode = 1;
+      }
+    });
+  serviceCommand
+    .command("logs")
+    .description("Show logs from the bridge and OpenCode user services")
+    .option("-n, --lines <lines>", "number of lines", "100")
+    .option("-f, --follow", "follow log output", false)
+    .action(async (options: { lines: string; follow: boolean }) => {
+      try {
+        const lines = Number(options.lines);
+        if (!Number.isInteger(lines) || lines < 1) {
+          throw new Error("--lines must be a positive integer");
+        }
+        const result = await showLogs({ lines, follow: options.follow });
+        if (result.stdout.length > 0) process.stdout.write(result.stdout);
+        if (result.stderr.length > 0) process.stderr.write(result.stderr);
+        if (result.exitCode !== 0) process.exitCode = 1;
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : String(error));
+        process.exitCode = 1;
+      }
+    });
+  serviceCommand
+    .command("restart")
+    .description("Restart the bridge service")
+    .option("--opencode", "also restart the OpenCode service", false)
+    .action(async (options: { opencode: boolean }) => {
+      try {
+        await restartService({ includeOpenCode: options.opencode });
+        console.log(
+          `Restarted ${options.opencode ? "opencode.service + " : ""}opencode-qq.service`,
+        );
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : String(error));
+        process.exitCode = 1;
+      }
+    });
+  serviceCommand
+    .command("rebuild")
+    .description("Rebuild the source checkout and restart the bridge service")
+    .option("--skip-restart", "build only, do not restart the service", false)
+    .action(async (options: { skipRestart: boolean }) => {
+      try {
+        const result = await rebuildService({ restart: !options.skipRestart });
+        console.log(result.restarted ? "Build complete; bridge restarted." : "Build complete.");
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : String(error));
+        process.exitCode = 1;
+      }
+    });
+  serviceCommand
+    .command("doctor")
+    .description("Check service units, build artifacts, activity and /health")
+    .option("-c, --config <path>", "configuration file")
+    .option("--unit-dir <path>", "systemd user unit directory")
+    .action(async (options: { config?: string; unitDir?: string }) => {
+      const configPath = prepareConfig(options.config);
+      const loaded = await loadOrReport(configPath, { checkPaths: false });
+      if (loaded === null) return;
+      let plan: ReturnType<typeof planServiceInstall> | undefined;
+      try {
+        plan = planServiceInstall({
+          config: loaded.config,
+          configPath,
+          ...(options.unitDir !== undefined ? { unitDir: options.unitDir } : {}),
+        });
+      } catch (error) {
+        console.warn(`warning: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      const result = await serviceDoctor({
+        configPath,
+        ...(plan !== undefined ? { plan } : {}),
+      });
+      for (const check of result.checks) {
+        console.log(`${check.ok ? "✓" : "✗"} ${check.label}: ${check.detail}`);
+      }
+      if (!result.ok) process.exitCode = 1;
+    });
+
   await program.parseAsync(argv);
 }
 
@@ -351,8 +493,8 @@ async function doctor(configPath: string): Promise<void> {
 
   if (!config.admin.enabled) {
     report(true, "admin WebUI", "disabled");
-  } else if (existsSync(adminIndexPath())) {
-    report(true, "admin WebUI", `${adminIndexPath()} (first start creates the admin account)`);
+  } else if (existsSync(webuiIndexPath())) {
+    report(true, "admin WebUI", `${webuiIndexPath()} (first start creates the admin account)`);
   } else {
     report(false, "admin WebUI", "static assets missing; run `pnpm build:webui`");
   }

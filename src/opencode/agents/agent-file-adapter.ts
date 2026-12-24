@@ -2,36 +2,35 @@ import { randomBytes } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { configHome } from "../config/paths.js";
-import { backupFile } from "../setup/files.js";
-import { defaultOpenCodeConfigDir } from "../setup/plugin.js";
+import { backupFile } from "../../util/files.js";
+import { resolveOpenCodeConfigDir } from "../paths.js";
 
 const FILE_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]*\.md$/;
 const MAX_PROMPT_BYTES = 512 * 1024;
 const CORE_OWNER = "opencode-qq-adapter";
 const MANAGED_MARKER = /^#\s*managed by\s+([^\n;]+)(?:;[^\n]*)?\s*$/im;
 
-export type PromptOwner = "core" | "plugin" | "user";
+export type AgentOwner = "core" | "plugin" | "user";
 
-export interface PromptOwnership {
-  owner: PromptOwner;
+export interface AgentFileOwnership {
+  owner: AgentOwner;
   managedBy: string | null;
   editable: boolean;
 }
 
-export class PromptError extends Error {
-  readonly status: 400 | 404 | 409 | 500;
+export class AgentFileError extends Error {
   readonly code: string;
+  readonly details: string[];
 
-  constructor(status: PromptError["status"], code: string, message: string) {
+  constructor(code: string, message: string, details: string[] = []) {
     super(message);
-    this.name = "PromptError";
-    this.status = status;
+    this.name = "AgentFileError";
     this.code = code;
+    this.details = details;
   }
 }
 
-export interface PromptSummary {
+export interface AgentFileSummary {
   name: string;
   title: string | null;
   description: string | null;
@@ -39,46 +38,46 @@ export interface PromptSummary {
   size: number;
   updatedAt: number;
   backups: number;
-  owner: PromptOwner;
+  owner: AgentOwner;
   managedBy: string | null;
   editable: boolean;
 }
 
-export interface PromptFile extends PromptSummary {
+export interface AgentFile extends AgentFileSummary {
   content: string;
 }
 
-export interface PromptStoreOptions {
-  /** Override for tests. Defaults to `~/.config/opencode/agents`. */
+export interface AgentFileAdapterOptions {
+  /** Override for tests. Defaults to `<openCodeConfigDir>/agents`. */
   root?: string;
 }
 
 /**
- * Manages Markdown agent prompts in OpenCode's global agent directory.
+ * Manages Markdown agent files in OpenCode's global agent directory.
  *
  * Only flat `*.md` files are exposed. Arbitrary paths, hidden files, and
  * non-Markdown files are rejected before any filesystem access.
  */
-export class PromptStore {
+export class AgentFileAdapter {
   readonly #root: string;
 
-  constructor(options: PromptStoreOptions = {}) {
-    this.#root = options.root ?? join(defaultOpenCodeConfigDir(configHome()), "agents");
+  constructor(options: AgentFileAdapterOptions = {}) {
+    this.#root = options.root ?? join(resolveOpenCodeConfigDir(), "agents");
   }
 
   get root(): string {
     return this.#root;
   }
 
-  async list(): Promise<PromptSummary[]> {
+  async list(): Promise<AgentFileSummary[]> {
     let entries: Dirent[];
     try {
       entries = await readdir(this.#root, { withFileTypes: true });
     } catch (error) {
       if (isMissing(error)) return [];
-      throw new PromptError(500, "read_failed", describe(error));
+      throw new AgentFileError("read_failed", describe(error));
     }
-    const prompts: PromptSummary[] = [];
+    const prompts: AgentFileSummary[] = [];
     for (const entry of entries) {
       if (!entry.isFile() || !FILE_PATTERN.test(entry.name)) continue;
       const summary = await this.#summary(entry.name).catch(() => null);
@@ -87,7 +86,7 @@ export class PromptStore {
     return prompts.sort((left, right) => left.name.localeCompare(right.name));
   }
 
-  async read(name: string): Promise<PromptFile> {
+  async read(name: string): Promise<AgentFile> {
     const safeName = this.#validateName(name);
     const path = join(this.#root, safeName);
     let content: string;
@@ -95,11 +94,11 @@ export class PromptStore {
     try {
       [content, info] = await Promise.all([readFile(path, "utf8"), stat(path)]);
     } catch (error) {
-      if (isMissing(error)) throw new PromptError(404, "prompt_not_found", "Prompt 不存在。");
-      throw new PromptError(500, "read_failed", describe(error));
+      if (isMissing(error)) throw new AgentFileError("prompt_not_found", "Prompt 不存在。");
+      throw new AgentFileError("read_failed", describe(error));
     }
     const meta = parseFrontmatter(content);
-    const ownership = promptOwnership(safeName, content);
+    const ownership = agentFileOwnership(safeName, content);
     return {
       name: safeName,
       content,
@@ -115,18 +114,17 @@ export class PromptStore {
     name: string,
     content: string,
     options: { override?: boolean } = {},
-  ): Promise<PromptFile> {
+  ): Promise<AgentFile> {
     const safeName = this.#validateName(name);
     if (Buffer.byteLength(content, "utf8") > MAX_PROMPT_BYTES) {
-      throw new PromptError(400, "prompt_too_large", "Prompt 不能超过 512 KiB。");
+      throw new AgentFileError("prompt_too_large", "Prompt 不能超过 512 KiB。");
     }
     await mkdir(this.#root, { recursive: true, mode: 0o700 });
     const path = join(this.#root, safeName);
     const existing = await readFile(path, "utf8").catch(() => null);
-    const ownership = existing === null ? null : promptOwnership(safeName, existing);
+    const ownership = existing === null ? null : agentFileOwnership(safeName, existing);
     if (ownership?.owner === "plugin" && options.override !== true) {
-      throw new PromptError(
-        409,
+      throw new AgentFileError(
         "prompt_managed",
         `此 agent prompt 由 ${ownership.managedBy ?? "插件"} 管理；请使用高级覆盖后再保存。`,
       );
@@ -141,7 +139,7 @@ export class PromptStore {
     name: string,
     model: string | null,
     options: { override?: boolean } = {},
-  ): Promise<PromptFile> {
+  ): Promise<AgentFile> {
     const existing = await this.read(name);
     const next = applyAgentModel(existing.content, model);
     if (next === existing.content) return existing;
@@ -165,8 +163,8 @@ export class PromptStore {
     try {
       return await readFile(join(this.#root, safeBackup), "utf8");
     } catch (error) {
-      if (isMissing(error)) throw new PromptError(404, "backup_not_found", "备份不存在。");
-      throw new PromptError(500, "read_failed", describe(error));
+      if (isMissing(error)) throw new AgentFileError("backup_not_found", "备份不存在。");
+      throw new AgentFileError("read_failed", describe(error));
     }
   }
 
@@ -174,12 +172,12 @@ export class PromptStore {
     name: string,
     backup: string,
     options: { override?: boolean } = {},
-  ): Promise<PromptFile> {
+  ): Promise<AgentFile> {
     const content = await this.readBackup(name, backup);
     return this.write(name, content, options);
   }
 
-  async #summary(name: string): Promise<PromptSummary> {
+  async #summary(name: string): Promise<AgentFileSummary> {
     const file = await this.read(name);
     return {
       name: file.name,
@@ -201,7 +199,7 @@ export class PromptStore {
       entries = await readdir(this.#root, { withFileTypes: true });
     } catch (error) {
       if (isMissing(error)) return [];
-      throw new PromptError(500, "read_failed", describe(error));
+      throw new AgentFileError("read_failed", describe(error));
     }
     const prefix = `${name}.bak.`;
     return entries
@@ -214,7 +212,7 @@ export class PromptStore {
   #validateName(value: string): string {
     const name = basename(value);
     if (name !== value || !FILE_PATTERN.test(name)) {
-      throw new PromptError(400, "invalid_prompt_name", "Prompt 文件名不合法。");
+      throw new AgentFileError("invalid_prompt_name", "Prompt 文件名不合法。");
     }
     return name;
   }
@@ -222,17 +220,17 @@ export class PromptStore {
   #validateBackup(name: string, backup: string): string {
     const safe = basename(backup);
     if (safe !== backup || !safe.startsWith(`${name}.bak.`)) {
-      throw new PromptError(400, "invalid_backup_name", "备份文件名不合法。");
+      throw new AgentFileError("invalid_backup_name", "备份文件名不合法。");
     }
     return safe;
   }
 }
 
-export function promptOwnership(name: string, content: string): PromptOwnership {
+export function agentFileOwnership(name: string, content: string): AgentFileOwnership {
   const marker = MANAGED_MARKER.exec(content);
   if (marker?.[1] !== undefined) {
     const managedBy = marker[1].trim();
-    const owner: PromptOwner = managedBy.startsWith(CORE_OWNER) ? "core" : "plugin";
+    const owner: AgentOwner = managedBy.startsWith(CORE_OWNER) ? "core" : "plugin";
     return { owner, managedBy, editable: owner !== "plugin" };
   }
   if (name === "qq-code.md") {
@@ -304,7 +302,7 @@ async function atomicWrite(path: string, content: string): Promise<void> {
     await chmod(path, 0o644).catch(() => undefined);
   } catch (error) {
     await unlink(temporary).catch(() => undefined);
-    throw new PromptError(500, "write_failed", describe(error));
+    throw new AgentFileError("write_failed", describe(error));
   }
 }
 

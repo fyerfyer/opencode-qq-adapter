@@ -1,24 +1,18 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { parseDocument } from "yaml";
-import { ConfigError, parseConfigSource } from "../config/loader.js";
-import type { ConfigReloadResult } from "../config/reload.js";
-import { backupFile } from "../setup/files.js";
+import { backupFile } from "../util/files.js";
+import { ConfigError, parseConfigSource } from "./loader.js";
+import type { ConfigReloadResult } from "./reload.js";
+import type { AppConfig } from "./schema.js";
 
-export class AdminConfigError extends Error {
-  readonly status: 400 | 404 | 409 | 500;
+export class ConfigEditError extends Error {
   readonly code: string;
   readonly details: string[];
 
-  constructor(
-    status: AdminConfigError["status"],
-    code: string,
-    message: string,
-    details: string[] = [],
-  ) {
+  constructor(code: string, message: string, details: string[] = []) {
     super(message);
-    this.name = "AdminConfigError";
-    this.status = status;
+    this.name = "ConfigEditError";
     this.code = code;
     this.details = details;
   }
@@ -73,25 +67,33 @@ export class ConfigEditor {
   }
 
   async read(): Promise<ConfigSnapshot> {
+    const { snapshot } = await this.readWithConfig();
+    return snapshot;
+  }
+
+  /** Read the on-disk config once and return both its snapshot and parsed form. */
+  async readWithConfig(): Promise<{ snapshot: ConfigSnapshot; config: AppConfig }> {
     const path = this.#requirePath();
     let content: string;
     let info: Awaited<ReturnType<typeof stat>>;
     try {
       [content, info] = await Promise.all([readFile(path, "utf8"), stat(path)]);
     } catch (error) {
-      throw new AdminConfigError(
-        404,
+      throw new ConfigEditError(
         "config_unreadable",
         `无法读取配置文件：${error instanceof Error ? error.message : String(error)}`,
       );
     }
     const validated = await this.#validate(content);
     return {
-      path,
-      content,
-      hash: sha256(content),
-      mtime: info.mtimeMs,
-      warnings: validated.warnings,
+      snapshot: {
+        path,
+        content,
+        hash: sha256(content),
+        mtime: info.mtimeMs,
+        warnings: validated.warnings,
+      },
+      config: validated.config,
     };
   }
 
@@ -99,11 +101,7 @@ export class ConfigEditor {
     const path = this.#requirePath();
     const current = await readFile(path, "utf8");
     if (expectedHash !== undefined && sha256(current) !== expectedHash) {
-      throw new AdminConfigError(
-        409,
-        "config_conflict",
-        "配置文件已被其他进程修改，请刷新后重试。",
-      );
+      throw new ConfigEditError("config_conflict", "配置文件已被其他进程修改，请刷新后重试。");
     }
 
     const validated = await this.#validate(content);
@@ -147,16 +145,11 @@ export class ConfigEditor {
   ): Promise<ConfigSaveResult> {
     const current = await this.read();
     if (expectedHash !== undefined && current.hash !== expectedHash) {
-      throw new AdminConfigError(
-        409,
-        "config_conflict",
-        "配置文件已被其他进程修改，请刷新后重试。",
-      );
+      throw new ConfigEditError("config_conflict", "配置文件已被其他进程修改，请刷新后重试。");
     }
     const document = parseDocument(current.content);
     if (document.errors.length > 0) {
-      throw new AdminConfigError(
-        400,
+      throw new ConfigEditError(
         "yaml",
         "配置文件 YAML 语法错误。",
         document.errors.map((error) => error.message),
@@ -165,8 +158,7 @@ export class ConfigEditor {
     try {
       mutator(document);
     } catch (error) {
-      throw new AdminConfigError(
-        400,
+      throw new ConfigEditError(
         "mutation_failed",
         error instanceof Error ? error.message : String(error),
       );
@@ -179,17 +171,16 @@ export class ConfigEditor {
     return this.#reload();
   }
 
-  async #validate(content: string): Promise<{ warnings: string[] }> {
+  async #validate(content: string): Promise<{ warnings: string[]; config: AppConfig }> {
     const path = this.#requirePath();
     try {
       const loaded = await parseConfigSource(content, path, { checkPaths: true });
-      return { warnings: loaded.warnings };
+      return { warnings: loaded.warnings, config: loaded.config };
     } catch (error) {
       if (error instanceof ConfigError) {
-        throw new AdminConfigError(400, error.code, error.message, error.details);
+        throw new ConfigEditError(error.code, error.message, error.details);
       }
-      throw new AdminConfigError(
-        400,
+      throw new ConfigEditError(
         "invalid_config",
         error instanceof Error ? error.message : String(error),
       );
@@ -198,8 +189,7 @@ export class ConfigEditor {
 
   #requirePath(): string {
     if (this.#configPath === null) {
-      throw new AdminConfigError(
-        409,
+      throw new ConfigEditError(
         "config_not_writable",
         "当前进程没有关联配置文件路径，无法编辑配置。",
       );
@@ -221,8 +211,7 @@ async function atomicWrite(path: string, content: string): Promise<void> {
     await chmod(path, info.mode & 0o777).catch(() => undefined);
   } catch (error) {
     await unlink(temporary).catch(() => undefined);
-    throw new AdminConfigError(
-      500,
+    throw new ConfigEditError(
       "config_write_failed",
       `写入配置文件失败：${error instanceof Error ? error.message : String(error)}`,
     );

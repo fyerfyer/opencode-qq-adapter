@@ -1,55 +1,66 @@
-import type {
-  PluginActionResult,
-  PluginPackagePreview,
-  PluginUninstallResult,
-} from "@opencode-qq/plugin-manager";
+import type { PluginActionResult, PluginUninstallResult } from "@opencode-qq/plugin-manager";
 import type { Logger } from "pino";
 import { isChatProjectId } from "../chat/project.js";
+import { ConfigEditor, type ConfigSaveResult, type ConfigSnapshot } from "../config/editor.js";
 import type { ConfigReloadResult } from "../config/reload.js";
-import type { AppConfig, ProjectConfig, UserConfig } from "../config/schema.js";
+import {
+  type AppConfig,
+  type ProjectConfig,
+  type TriggersConfig,
+  triggersSchema,
+  type UserConfig,
+} from "../config/schema.js";
 import type { ConversationManager } from "../conversation/manager.js";
 import type { AuditEntry } from "../domain/audit.js";
 import type { AuditTrail } from "../observability/audit.js";
 import type { HealthService } from "../observability/health.js";
+import {
+  type AgentFile,
+  AgentFileAdapter,
+  type AgentFileSummary,
+} from "../opencode/agents/agent-file-adapter.js";
+import { OpenCodeReloadBusyError } from "../opencode/errors.js";
+import {
+  OpenCodeReloadCoordinator,
+  type OpenCodeReloadResult,
+} from "../opencode/reload-coordinator.js";
+import {
+  type OpenCodeResourceMutation,
+  OpenCodeResourceService,
+} from "../opencode/resources/index.js";
 import type { PluginHost } from "../plugins/host.js";
-import type { PluginAdminActor, PluginAdminResult } from "../plugins/sdk.js";
 import { hourlyLimit, hourlyRequestCount } from "../policy/quota.js";
 import type { AgentModel, AgentPort } from "../ports/agent.js";
-import type { StorePort } from "../ports/store.js";
+import type {
+  AuditQuery,
+  AuditQueryResult,
+  StorePort,
+  UsageRangeQuery,
+  UsageRangeResult,
+} from "../ports/store.js";
+import { MaintenanceBusyError } from "../util/errors.js";
 import {
   AdminAuth,
   type AdminBootstrap,
   type AdminLoginResult,
   type AdminRequestMeta,
 } from "./auth.js";
-import { ConfigEditor, type ConfigSaveResult, type ConfigSnapshot } from "./config-editor.js";
-import {
-  AdminConnectionService,
-  type ConnectionSaveResult,
-  type ConnectionsSnapshot,
-} from "./connections.js";
+import { AdminConnectionService } from "./connections.js";
 import { AdminError } from "./errors.js";
 import {
   type AdminPluginHostStatus,
   AdminPluginService,
   type AdminPluginStatus,
   type PluginOptionsSnapshot,
-  type PluginUiAssetPayload,
-  type PluginUiPageDescriptor,
 } from "./plugin-service.js";
-import { type PromptFile, PromptStore, type PromptSummary } from "./prompts.js";
 
-export type {
-  ConnectionSaveResult,
-  ConnectionsSnapshot,
-} from "./connections.js";
+export type { OpenCodeReloadResult } from "../opencode/reload-coordinator.js";
+export type { ConnectionSaveResult, ConnectionsSnapshot } from "./connections.js";
 export { AdminError } from "./errors.js";
 export type {
   AdminPluginHostStatus,
   AdminPluginStatus,
   PluginOptionsSnapshot,
-  PluginUiAssetPayload,
-  PluginUiPageDescriptor,
 } from "./plugin-service.js";
 
 export interface AdminServiceOptions {
@@ -68,6 +79,8 @@ export interface AdminServiceOptions {
   withPluginMaintenance?: <T>(task: () => Promise<T>) => Promise<T>;
   initialPassword?: string;
   promptRoot?: string;
+  /** Override the OpenCode config root used by MCP/Skills management. */
+  openCodeConfigDir?: string;
   /** Test hook for token expiry. */
   now?: () => number;
 }
@@ -81,17 +94,18 @@ export interface AccessSnapshot {
   warnings: string[];
 }
 
-export interface OpenCodeReloadResult {
-  ok: boolean;
-  /** True when the reload was queued because runs were active. */
-  deferred?: boolean;
-  warnings?: string[];
-  error?: string;
-  activeRuns?: number;
-  queuedRuns?: number;
-  /** Number of live sessions switched to the new agent default model. */
-  appliedSessions?: number;
-  failedSessions?: number;
+export interface TriggersSnapshot {
+  triggers: TriggersConfig;
+  hash: string;
+  path: string;
+  warnings: string[];
+}
+
+export interface TriggersSaveResult extends TriggersSnapshot {
+  backup: string | null;
+  applied: string[];
+  restartRequired: string[];
+  reload: ConfigReloadResult;
 }
 
 export class AdminService {
@@ -99,20 +113,18 @@ export class AdminService {
   readonly configEditor: ConfigEditor;
   readonly connectionService: AdminConnectionService;
   readonly pluginService: AdminPluginService;
-  readonly prompts: PromptStore;
+  readonly agentFiles: AgentFileAdapter;
+  readonly openCodeResources: OpenCodeResourceService;
+  readonly openCodeReload: OpenCodeReloadCoordinator;
   readonly #config: AppConfig;
   readonly #configPath: string | null;
   readonly #version: string;
   readonly #store: StorePort;
   readonly #health: HealthService;
   readonly #agent: AgentPort;
-  readonly #conversations: ConversationManager;
   readonly #audit: AuditTrail;
   readonly #logger: Logger;
   readonly #withPluginMaintenance: <T>(task: () => Promise<T>) => Promise<T>;
-  readonly #disposeIdle: () => void;
-  #pendingOpenCodeReload = false;
-  #openCodeReloading = false;
 
   constructor(options: AdminServiceOptions) {
     this.#config = options.config;
@@ -121,7 +133,6 @@ export class AdminService {
     this.#store = options.store;
     this.#health = options.health;
     this.#agent = options.agent;
-    this.#conversations = options.conversations;
     this.#audit = options.audit;
     this.#logger = options.logger;
     this.#withPluginMaintenance = options.withPluginMaintenance ?? ((task) => task());
@@ -155,14 +166,22 @@ export class AdminService {
       logger: options.logger,
       ...(options.now !== undefined ? { now: options.now } : {}),
     });
-    this.prompts = new PromptStore({ root: options.promptRoot });
-    this.#disposeIdle = this.#conversations.onIdle(() => {
-      void this.#flushDeferredOpenCodeReload();
+    this.agentFiles = new AgentFileAdapter(
+      options.promptRoot !== undefined ? { root: options.promptRoot } : {},
+    );
+    this.openCodeResources = new OpenCodeResourceService(
+      options.openCodeConfigDir !== undefined ? { configDir: options.openCodeConfigDir } : {},
+    );
+    this.openCodeReload = new OpenCodeReloadCoordinator({
+      conversations: options.conversations,
+      agent: options.agent,
+      audit: options.audit,
+      logger: options.logger,
     });
   }
 
   dispose(): void {
-    this.#disposeIdle();
+    this.openCodeReload.dispose();
   }
 
   get configPath(): string | null {
@@ -346,6 +365,42 @@ export class AdminService {
     return this.configEditor.read();
   }
 
+  async triggers(): Promise<TriggersSnapshot> {
+    const { snapshot, config } = await this.configEditor.readWithConfig();
+    return {
+      triggers: config.triggers ?? triggersSchema.parse({}),
+      hash: snapshot.hash,
+      path: snapshot.path,
+      warnings: snapshot.warnings,
+    };
+  }
+
+  async saveTriggers(triggers: TriggersConfig, expectedHash?: string): Promise<TriggersSaveResult> {
+    const normalized = triggersSchema.parse(triggers);
+    const result = await this.configEditor.mutate((document) => {
+      document.setIn(["triggers"], normalized);
+    }, expectedHash);
+    this.record({
+      action: "admin.triggers.updated",
+      detail: {
+        group: triggerAuditDetail(normalized.group),
+        private: triggerAuditDetail(normalized.private),
+        applied: result.applied,
+        restartRequired: result.restartRequired,
+      },
+    });
+    return {
+      triggers: normalized,
+      hash: result.hash,
+      path: result.path,
+      warnings: result.warnings,
+      backup: result.backup,
+      applied: result.applied,
+      restartRequired: result.restartRequired,
+      reload: result.reload,
+    };
+  }
+
   async saveConfig(content: string, expectedHash?: string): Promise<ConfigSaveResult> {
     const result = await this.configEditor.save(content, expectedHash);
     this.record({
@@ -369,18 +424,6 @@ export class AdminService {
     return result;
   }
 
-  connections(): Promise<ConnectionsSnapshot> {
-    return this.connectionService.snapshot();
-  }
-
-  saveNapcatConnection(input: {
-    url: string;
-    accessToken?: string;
-    expectedEnvHash?: string | null;
-  }): Promise<ConnectionSaveResult> {
-    return this.connectionService.saveNapcat(input);
-  }
-
   async conversationModels(projectId?: string): Promise<AgentModel[]> {
     const directory = this.#projectDirectory(projectId);
     try {
@@ -391,155 +434,6 @@ export class AdminService {
         "opencode_unavailable",
         `无法读取 OpenCode 模型：${error instanceof Error ? error.message : String(error)}`,
       );
-    }
-  }
-
-  async reloadOpenCode(): Promise<OpenCodeReloadResult> {
-    return this.#reloadOpenCode("manual");
-  }
-
-  async #reloadOpenCode(reason: string): Promise<OpenCodeReloadResult> {
-    if (this.#openCodeReloading) {
-      return {
-        ok: false,
-        error: "OpenCode 配置正在重载，请稍后重试。",
-        activeRuns: this.#conversations.activeRuns(),
-        queuedRuns: this.#conversations.queuedRuns(),
-      };
-    }
-    if (this.#pendingOpenCodeReload) {
-      return {
-        ok: true,
-        deferred: true,
-        warnings: ["已有一个 OpenCode 重载在等待任务结束后执行。"],
-        activeRuns: this.#conversations.activeRuns(),
-        queuedRuns: this.#conversations.queuedRuns(),
-      };
-    }
-
-    const gate = this.#conversations.beginMaintenance();
-    if (!gate.ok) {
-      this.#pendingOpenCodeReload = true;
-      const message = "当前还有任务运行或排队，OpenCode 重载已推迟到所有任务结束后自动执行。";
-      this.#logger.info(
-        { reason, activeRuns: gate.activeRuns, queuedRuns: gate.queuedRuns },
-        "OpenCode reload deferred until idle",
-      );
-      this.record({
-        action: "admin.opencode.reload_deferred",
-        detail: {
-          reason,
-          activeRuns: gate.activeRuns,
-          queuedRuns: gate.queuedRuns,
-        },
-      });
-      return {
-        ok: true,
-        deferred: true,
-        warnings: [message],
-        activeRuns: gate.activeRuns,
-        queuedRuns: gate.queuedRuns,
-      };
-    }
-
-    try {
-      return await this.#applyOpenCodeReload(reason);
-    } finally {
-      this.#conversations.endMaintenance();
-    }
-  }
-
-  async #applyOpenCodeReload(reason: string): Promise<OpenCodeReloadResult> {
-    if (this.#openCodeReloading) {
-      return { ok: false, error: "OpenCode 配置正在重载，请稍后重试。" };
-    }
-    this.#openCodeReloading = true;
-    try {
-      await this.#agent.reloadConfig();
-      this.#pendingOpenCodeReload = false;
-      this.record({ action: "admin.opencode.reloaded", detail: { reason } });
-      return { ok: true };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.record({ action: "admin.opencode.reload_failed", detail: { reason, error: message } });
-      return { ok: false, error: message };
-    } finally {
-      this.#openCodeReloading = false;
-    }
-  }
-
-  async #syncPromptModel(
-    name: string,
-    previousModel: string | null,
-    nextModel: string | null,
-    reload: OpenCodeReloadResult,
-  ): Promise<OpenCodeReloadResult> {
-    if (nextModel === previousModel) return reload;
-    if (nextModel === null) {
-      return {
-        ...reload,
-        warnings: [
-          ...(reload.warnings ?? []),
-          "取消 Agent 默认模型只影响新会话；现有会话需要 !new 或手动切换。",
-        ],
-        appliedSessions: 0,
-        failedSessions: 0,
-      };
-    }
-    const applied = await this.#conversations.applyAgentDefaultModel(
-      promptAgentId(name),
-      nextModel,
-    );
-    return {
-      ...reload,
-      warnings: [...(reload.warnings ?? []), ...applied.warnings],
-      appliedSessions: applied.updated,
-      failedSessions: applied.failed,
-    };
-  }
-
-  async #withAgentConfigGate<T>(reason: string, work: () => Promise<T>): Promise<T> {
-    const gate = this.#conversations.beginMaintenance();
-    if (!gate.ok) {
-      this.#logger.warn(
-        { reason, activeRuns: gate.activeRuns, queuedRuns: gate.queuedRuns },
-        "Agent configuration change rejected while runs are active",
-      );
-      this.record({
-        action: "admin.agent_config.rejected",
-        detail: {
-          reason,
-          activeRuns: gate.activeRuns,
-          queuedRuns: gate.queuedRuns,
-        },
-      });
-      throw new AdminError(
-        409,
-        "agent_config_busy",
-        gate.activeRuns > 0 || gate.queuedRuns > 0
-          ? `当前有 ${gate.activeRuns} 个任务运行、${gate.queuedRuns} 个任务排队。修改 Agent 配置会触发 OpenCode 热重载并中断正在执行的任务；请等任务结束后再保存。`
-          : (gate.reason ?? "OpenCode 正在重载，请稍后重试。"),
-      );
-    }
-    try {
-      return await work();
-    } finally {
-      this.#conversations.endMaintenance();
-    }
-  }
-
-  async #flushDeferredOpenCodeReload(): Promise<void> {
-    if (!this.#pendingOpenCodeReload || this.#openCodeReloading) return;
-    this.#pendingOpenCodeReload = false;
-    const result = await this.#reloadOpenCode("deferred");
-    if (result.deferred) {
-      this.#pendingOpenCodeReload = true;
-      return;
-    }
-    if (result.ok) {
-      this.#logger.info("Deferred OpenCode reload applied after runs became idle");
-    } else {
-      this.#logger.warn({ error: result.error }, "Deferred OpenCode reload failed");
     }
   }
 
@@ -556,27 +450,27 @@ export class AdminService {
     return project.path;
   }
 
-  async promptsList(): Promise<{ root: string; prompts: PromptSummary[] }> {
-    return { root: this.prompts.root, prompts: await this.prompts.list() };
+  async promptsList(): Promise<{ root: string; prompts: AgentFileSummary[] }> {
+    return { root: this.agentFiles.root, prompts: await this.agentFiles.list() };
   }
 
-  readPrompt(name: string): Promise<PromptFile> {
-    return this.prompts.read(name);
+  readPrompt(name: string): Promise<AgentFile> {
+    return this.agentFiles.read(name);
   }
 
   async writePrompt(
     name: string,
     content: string,
     options: { override?: boolean } = {},
-  ): Promise<PromptFile & { reload: OpenCodeReloadResult }> {
+  ): Promise<AgentFile & { reload: OpenCodeReloadResult }> {
     return this.#withAgentConfigGate("prompt_saved", async () => {
-      const previous = await this.prompts.read(name).catch(() => null);
-      const file = await this.prompts.write(name, content, options);
-      const reload = await this.#syncPromptModel(
+      const previous = await this.agentFiles.read(name).catch(() => null);
+      const file = await this.agentFiles.write(name, content, options);
+      const reload = await this.openCodeReload.syncPromptModel(
         name,
         previous?.model ?? null,
         file.model,
-        await this.#applyOpenCodeReload("prompt_saved"),
+        await this.openCodeReload.applyOpenCodeReload("prompt_saved"),
       );
       this.record({
         action: "admin.prompt.saved",
@@ -597,17 +491,17 @@ export class AdminService {
     model: string | null,
     options: { override?: boolean } = {},
   ): Promise<{
-    prompt: PromptFile;
+    prompt: AgentFile;
     reload: OpenCodeReloadResult & { warnings: string[] };
   }> {
     return this.#withAgentConfigGate("prompt_model", async () => {
-      const previous = await this.prompts.read(name).catch(() => null);
-      const prompt = await this.prompts.setModel(name, model, options);
-      const result = await this.#syncPromptModel(
+      const previous = await this.agentFiles.read(name).catch(() => null);
+      const prompt = await this.agentFiles.setModel(name, model, options);
+      const result = await this.openCodeReload.syncPromptModel(
         name,
         previous?.model ?? null,
         prompt.model,
-        await this.#applyOpenCodeReload("prompt_model"),
+        await this.openCodeReload.applyOpenCodeReload("prompt_model"),
       );
       const reload = { ...result, warnings: result.warnings ?? [] };
       this.record({
@@ -628,26 +522,26 @@ export class AdminService {
   async promptBackups(
     name: string,
   ): Promise<Array<{ name: string; size: number; updatedAt: number }>> {
-    return this.prompts.backups(name);
+    return this.agentFiles.backups(name);
   }
 
   readPromptBackup(name: string, backup: string): Promise<string> {
-    return this.prompts.readBackup(name, backup);
+    return this.agentFiles.readBackup(name, backup);
   }
 
   async restorePromptBackup(
     name: string,
     backup: string,
     options: { override?: boolean } = {},
-  ): Promise<PromptFile & { reload: OpenCodeReloadResult }> {
+  ): Promise<AgentFile & { reload: OpenCodeReloadResult }> {
     return this.#withAgentConfigGate("prompt_restored", async () => {
-      const previous = await this.prompts.read(name).catch(() => null);
-      const file = await this.prompts.restoreBackup(name, backup, options);
-      const reload = await this.#syncPromptModel(
+      const previous = await this.agentFiles.read(name).catch(() => null);
+      const file = await this.agentFiles.restoreBackup(name, backup, options);
+      const reload = await this.openCodeReload.syncPromptModel(
         name,
         previous?.model ?? null,
         file.model,
-        await this.#applyOpenCodeReload("prompt_restored"),
+        await this.openCodeReload.applyOpenCodeReload("prompt_restored"),
       );
       this.record({
         action: "admin.prompt.restored",
@@ -664,20 +558,133 @@ export class AdminService {
     });
   }
 
+  async #withAgentConfigGate<T>(reason: string, work: () => Promise<T>): Promise<T> {
+    try {
+      return await this.openCodeReload.withAgentConfigGate(reason, work);
+    } catch (error) {
+      if (error instanceof OpenCodeReloadBusyError) {
+        throw new AdminError(409, "agent_config_busy", error.message);
+      }
+      throw error;
+    }
+  }
+
   audit(limit: number): unknown[] {
     return this.#audit.listRecent(limit);
+  }
+
+  queryAudit(input: AuditQuery): AuditQueryResult {
+    return this.#store.audit.query(input);
   }
 
   usage(day: string): unknown[] {
     return this.#store.usage.listDaily(day);
   }
 
-  plugins(): AdminPluginHostStatus {
-    return this.pluginService.catalog();
+  queryUsage(input: UsageRangeQuery): UsageRangeResult {
+    return this.#store.usage.queryRange(input);
   }
 
-  pluginOptions(pluginId: string): Promise<PluginOptionsSnapshot> {
-    return this.pluginService.options(pluginId);
+  async saveOpenCodeMcpServer(
+    name: string,
+    config: unknown,
+    expectedHash?: string,
+  ): Promise<OpenCodeResourceMutation & { reload: OpenCodeReloadResult }> {
+    const result = await this.openCodeResources.saveMcpServer(name, config, expectedHash);
+    return this.#finishOpenCodeResourceMutation("admin.opencode.mcp.saved", { name }, result);
+  }
+
+  async deleteOpenCodeMcpServer(
+    name: string,
+    expectedHash?: string,
+  ): Promise<OpenCodeResourceMutation & { reload: OpenCodeReloadResult }> {
+    const result = await this.openCodeResources.deleteMcpServer(name, expectedHash);
+    return this.#finishOpenCodeResourceMutation("admin.opencode.mcp.deleted", { name }, result);
+  }
+
+  async importOpenCodeMcpServers(
+    servers: unknown,
+    expectedHash?: string,
+  ): Promise<OpenCodeResourceMutation & { reload: OpenCodeReloadResult }> {
+    const result = await this.openCodeResources.importMcpServers(servers, expectedHash);
+    return this.#finishOpenCodeResourceMutation(
+      "admin.opencode.mcp.imported",
+      { count: Object.keys(result.resources.servers).length },
+      result,
+    );
+  }
+
+  async saveOpenCodeSkillSources(
+    sources: unknown,
+    expectedHash?: string,
+  ): Promise<OpenCodeResourceMutation & { reload: OpenCodeReloadResult }> {
+    const result = await this.openCodeResources.saveSkillSources(sources, expectedHash);
+    return this.#finishOpenCodeResourceMutation(
+      "admin.opencode.skills.sources_saved",
+      { count: result.resources.skills.sources.length },
+      result,
+    );
+  }
+
+  async createOpenCodeSkill(
+    id: string,
+    content: string,
+    overwrite?: boolean,
+  ): Promise<OpenCodeResourceMutation & { reload: OpenCodeReloadResult }> {
+    const result = await this.openCodeResources.createSkill(id, content, {
+      ...(overwrite !== undefined ? { overwrite } : {}),
+    });
+    return this.#finishOpenCodeResourceMutation("admin.opencode.skill.created", { id }, result);
+  }
+
+  async updateOpenCodeSkill(
+    id: string,
+    content: string,
+  ): Promise<OpenCodeResourceMutation & { reload: OpenCodeReloadResult }> {
+    const result = await this.openCodeResources.updateSkill(id, content);
+    return this.#finishOpenCodeResourceMutation("admin.opencode.skill.updated", { id }, result);
+  }
+
+  async setOpenCodeSkillEnabled(
+    id: string,
+    enabled: boolean,
+  ): Promise<OpenCodeResourceMutation & { reload: OpenCodeReloadResult }> {
+    const result = await this.openCodeResources.setSkillEnabled(id, enabled);
+    return this.#finishOpenCodeResourceMutation(
+      "admin.opencode.skill.toggled",
+      { id, enabled },
+      result,
+    );
+  }
+
+  async deleteOpenCodeSkill(
+    id: string,
+  ): Promise<OpenCodeResourceMutation & { reload: OpenCodeReloadResult }> {
+    const result = await this.openCodeResources.deleteSkill(id);
+    return this.#finishOpenCodeResourceMutation("admin.opencode.skill.deleted", { id }, result);
+  }
+
+  async #finishOpenCodeResourceMutation(
+    action: string,
+    detail: Record<string, unknown>,
+    result: OpenCodeResourceMutation,
+  ): Promise<OpenCodeResourceMutation & { reload: OpenCodeReloadResult }> {
+    const reload = await this.openCodeReload.reloadOpenCode();
+    this.record({
+      action,
+      detail: {
+        ...detail,
+        backup: result.backup,
+        reloaded: reload.ok,
+        deferred: reload.deferred ?? false,
+        ...(reload.error !== undefined ? { reloadError: reload.error } : {}),
+      },
+    });
+    return { ...result, reload };
+  }
+
+  plugins(): AdminPluginHostStatus {
+    return this.pluginService.catalog();
   }
 
   setPluginEnabled(
@@ -700,31 +707,6 @@ export class AdminService {
     );
   }
 
-  pluginUiPage(pluginId: string, pageId?: string): PluginUiPageDescriptor {
-    return this.pluginService.uiPage(pluginId, pageId);
-  }
-
-  readPluginUiAsset(
-    token: string,
-    pluginId: string,
-    relativePath: string,
-  ): Promise<PluginUiAssetPayload> {
-    return this.pluginService.readAsset(token, pluginId, relativePath);
-  }
-
-  dispatchPluginAdmin(
-    pluginId: string,
-    request: Request,
-    path: string,
-    actor: PluginAdminActor,
-  ): Promise<PluginAdminResult> {
-    return this.pluginService.dispatch(pluginId, request, path, actor);
-  }
-
-  previewPluginUpload(file: File): Promise<PluginPackagePreview> {
-    return this.pluginService.previewUpload(file);
-  }
-
   installPluginUpload(
     uploadId: string,
     enable: boolean,
@@ -733,10 +715,6 @@ export class AdminService {
     return this.#pluginMutation(() =>
       this.pluginService.installUpload(uploadId, enable, expectedHash),
     );
-  }
-
-  previewLocalPlugin(path: string): Promise<PluginPackagePreview> {
-    return this.pluginService.previewLocal(path);
   }
 
   installLocalPlugin(
@@ -769,10 +747,8 @@ export class AdminService {
     try {
       return await this.#withPluginMaintenance(task);
     } catch (error) {
-      if (error instanceof AdminError) throw error;
-      const message = error instanceof Error ? error.message : String(error);
-      if (/重载|任务|插件任务|维护/.test(message)) {
-        throw new AdminError(409, "plugin_busy", message);
+      if (error instanceof MaintenanceBusyError) {
+        throw new AdminError(409, "plugin_busy", error.message);
       }
       throw error;
     }
@@ -799,11 +775,19 @@ function promptAgentId(name: string): string {
   return name.endsWith(".md") ? name.slice(0, -3) : name;
 }
 
+function triggerAuditDetail(scope: TriggersConfig["group"]): Record<string, unknown> {
+  return {
+    mention: scope.mention,
+    reply_to_bot: scope.reply_to_bot,
+    keywords: scope.keywords.length,
+    cooldown_ms: scope.cooldown_ms,
+    max_per_hour: scope.max_per_hour,
+  };
+}
+
 function dayKey(now = new Date()): string {
   const year = now.getFullYear();
   const month = String(now.getMonth() + 1).padStart(2, "0");
   const day = String(now.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }
-
-export { AdminConfigError } from "./config-editor.js";

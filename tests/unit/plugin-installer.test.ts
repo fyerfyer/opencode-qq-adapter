@@ -17,7 +17,8 @@ import {
   PluginInstallError,
   PluginInstaller,
 } from "../../packages/plugin-manager/src/index.js";
-import { ConfigEditor } from "../../src/admin/config-editor.js";
+import { createPluginManagerConfigEditor } from "../../src/admin/plugin-service.js";
+import { ConfigEditor } from "../../src/config/editor.js";
 import { parseConfigSource } from "../../src/config/loader.js";
 import { applyHotConfig } from "../../src/config/reload.js";
 import type { AppConfig } from "../../src/config/schema.js";
@@ -268,7 +269,7 @@ async function makeHarness(
   const installer = new PluginInstaller({
     config,
     configPath,
-    configEditor: editor,
+    configEditor: createPluginManagerConfigEditor(editor),
     host,
     coreVersion: "0.2.0",
     logger: silentLogger(),

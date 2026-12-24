@@ -108,7 +108,9 @@ describe("plugin installer integration", () => {
     const managedPath = join(pluginsDir, ".managed", pluginId);
     const dataPath = join(pluginsDir, pluginId);
 
-    const preview = await app.admin.previewPluginUpload(await pluginFile(pluginId, "0.1.0"));
+    const preview = await app.admin.pluginService.previewUpload(
+      await pluginFile(pluginId, "0.1.0"),
+    );
     expect(preview).toMatchObject({
       uploadId: expect.any(String),
       archive: { name: `${pluginId}-0.1.0.zip` },
@@ -150,7 +152,9 @@ describe("plugin installer integration", () => {
       return reloadPlugin(id);
     };
 
-    const updatePreview = await app.admin.previewPluginUpload(await pluginFile(pluginId, "0.2.0"));
+    const updatePreview = await app.admin.pluginService.previewUpload(
+      await pluginFile(pluginId, "0.2.0"),
+    );
     expect(updatePreview.existing).toMatchObject({
       id: pluginId,
       version: "0.1.0",

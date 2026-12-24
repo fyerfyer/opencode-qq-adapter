@@ -1,9 +1,20 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { parseEnvFile } from "../config/paths.js";
-import { backupFile } from "../setup/files.js";
-import { AdminError } from "./errors.js";
+import { backupFile } from "../util/files.js";
+import { parseEnvFile } from "./paths.js";
+
+export class EnvEditError extends Error {
+  readonly code: string;
+  readonly details: string[];
+
+  constructor(code: string, message: string, details: string[] = []) {
+    super(message);
+    this.name = "EnvEditError";
+    this.code = code;
+    this.details = details;
+  }
+}
 
 export interface EnvSnapshot {
   path: string;
@@ -45,7 +56,7 @@ export class EnvEditor {
   ): Promise<EnvUpdateResult> {
     for (const [key, value] of Object.entries(updates)) {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
-        throw new AdminError(400, "env_invalid_key", `环境变量名不合法：${key}`);
+        throw new EnvEditError("env_invalid_key", `环境变量名不合法：${key}`);
       }
       validateValue(value);
     }
@@ -53,7 +64,7 @@ export class EnvEditor {
     const current = await this.#readSource();
     const currentSnapshot = this.#snapshot(current);
     if (expectedHash !== undefined && (currentSnapshot.hash ?? null) !== expectedHash) {
-      throw new AdminError(409, "env_conflict", "环境变量文件已被其他进程修改，请刷新后重试。");
+      throw new EnvEditError("env_conflict", "环境变量文件已被其他进程修改，请刷新后重试。");
     }
 
     const next = upsertEnvSource(current.source, updates);
@@ -69,8 +80,7 @@ export class EnvEditor {
       return { source: await readFile(this.#path, "utf8"), exists: true };
     } catch (error) {
       if (isMissing(error)) return { source: "", exists: false };
-      throw new AdminError(
-        500,
+      throw new EnvEditError(
         "env_read_failed",
         `无法读取环境变量文件：${error instanceof Error ? error.message : String(error)}`,
       );
@@ -112,12 +122,12 @@ function formatValue(value: string): string {
   if (/^[A-Za-z0-9_./:@%+,\-?&=]*$/.test(value)) return value;
   if (!value.includes("'")) return `'${value}'`;
   if (!value.includes('"')) return `"${value}"`;
-  throw new AdminError(400, "env_invalid_value", "该值包含无法安全写入 .env 的引号或控制字符。");
+  throw new EnvEditError("env_invalid_value", "该值包含无法安全写入 .env 的引号或控制字符。");
 }
 
 function validateValue(value: string): void {
   if (/[\r\n\0]/.test(value)) {
-    throw new AdminError(400, "env_invalid_value", "环境变量值不能包含换行或空字符。");
+    throw new EnvEditError("env_invalid_value", "环境变量值不能包含换行或空字符。");
   }
 }
 
@@ -130,8 +140,7 @@ async function writeAtomicPrivate(path: string, content: string): Promise<void> 
     await chmod(path, 0o600).catch(() => undefined);
   } catch (error) {
     await unlink(temporary).catch(() => undefined);
-    throw new AdminError(
-      500,
+    throw new EnvEditError(
       "env_write_failed",
       `写入环境变量文件失败：${error instanceof Error ? error.message : String(error)}`,
     );

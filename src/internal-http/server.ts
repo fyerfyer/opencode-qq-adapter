@@ -4,14 +4,14 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { type Context, Hono } from "hono";
 import type { Logger } from "pino";
 import { z } from "zod";
-import { createAdminApi } from "../admin/routes.js";
+import { createAdminApi } from "../admin/routes/index.js";
 import { AdminError, type AdminService } from "../admin/service.js";
-import { adminBuildHint, adminDistRoot, readAdminIndex } from "../admin/ui.js";
 import type { AppConfig } from "../config/schema.js";
 import { PluginMediaError, type PluginMediaService } from "../media/plugin.js";
 import type { HealthService } from "../observability/health.js";
 import { bearerToken, tokenMatches } from "../util/token.js";
 import { VERSION } from "../version.js";
+import { readWebuiIndex, webuiDistRoot } from "./webui-static.js";
 
 const sendMediaBody = z
   .object({
@@ -250,7 +250,7 @@ export class InternalHttpServer {
         return context.text("插件页面资源路径不合法。", 400);
       }
       try {
-        const asset = await admin.readPluginUiAsset(token, pluginId, relativePath);
+        const asset = await admin.pluginService.readAsset(token, pluginId, relativePath);
         const html = asset.contentType.startsWith("text/html");
         context.header("Content-Type", asset.contentType);
         context.header("Cache-Control", html ? "no-store" : asset.cacheControl);
@@ -276,7 +276,11 @@ export class InternalHttpServer {
   }
 
   #mountAdmin(app: Hono, admin: AdminService): void {
-    const distRoot = adminDistRoot();
+    const distRoot = webuiDistRoot();
+    const serveWebuiStatic = serveStatic({
+      root: distRoot,
+      rewriteRequestPath: (path) => path.replace(/^\/admin/, ""),
+    });
     app.use("/admin/*", async (context, next) => {
       // Plugin UI assets have their own token, CSP, CORS and framing policy.
       if (context.req.path.startsWith("/admin/plugin-assets/")) {
@@ -310,15 +314,25 @@ export class InternalHttpServer {
       context.header("Cache-Control", "public, max-age=31536000, immutable");
       await next();
     });
-    app.use("/admin/assets/*", serveStatic({ root: distRoot }));
-    app.get("/admin/assets/*", (context) => context.json({ error: "asset_not_found" }, 404));
+    app.on(["GET", "HEAD"], "/admin/assets/*", serveWebuiStatic, (context) =>
+      context.json({ error: "asset_not_found" }, 404),
+    );
+    app.on(["GET", "HEAD"], "/admin/favicon.svg", serveWebuiStatic, (context) =>
+      context.json({ error: "asset_not_found" }, 404),
+    );
 
     const serveIndex = async (context: Context): Promise<Response> => {
       if (context.req.path.startsWith("/admin/plugin-assets/")) return context.notFound();
       if (!this.#config.admin.enabled) return context.notFound();
-      const html = await readAdminIndex();
+      const html = await readWebuiIndex();
       if (html === null) {
-        return context.html(adminBuildHint(), 503);
+        return context.json(
+          {
+            error: "webui_not_built",
+            message: "Admin WebUI 尚未构建，请先运行 pnpm build:webui 或 pnpm build。",
+          },
+          503,
+        );
       }
       context.header("Cache-Control", "no-store");
       return context.html(html);

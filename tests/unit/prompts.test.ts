@@ -2,15 +2,15 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { PromptStore } from "../../src/admin/prompts.js";
+import { AgentFileAdapter, AgentFileError } from "../../src/opencode/agents/agent-file-adapter.js";
 
 async function setup() {
   const root = await mkdtemp(join(tmpdir(), "qq-prompts-"));
-  const store = new PromptStore({ root });
+  const store = new AgentFileAdapter({ root });
   return { root, store };
 }
 
-describe("PromptStore ownership", () => {
+describe("AgentFileAdapter ownership", () => {
   it("classifies core, plugin-managed and user prompts", async () => {
     const { root, store } = await setup();
     await writeFile(
@@ -50,10 +50,9 @@ describe("PromptStore ownership", () => {
       "utf8",
     );
 
-    await expect(store.write("qq-rp.md", "changed")).rejects.toMatchObject({
-      status: 409,
-      code: "prompt_managed",
-    });
+    const error = await store.write("qq-rp.md", "changed").catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AgentFileError);
+    expect(error).toMatchObject({ code: "prompt_managed" });
     const saved = await store.write("qq-rp.md", "changed", { override: true });
     expect(saved.content).toBe("changed");
   });
@@ -63,6 +62,12 @@ describe("PromptStore ownership", () => {
     await writeFile(join(root, "my-agent.md"), "v1\n", "utf8");
     await store.write("my-agent.md", "v2\n");
     expect((await store.read("my-agent.md")).content).toBe("v2\n");
+
+    const backups = await store.backups("my-agent.md");
+    expect(backups.length).toBeGreaterThan(0);
+    const restored = await store.restoreBackup("my-agent.md", backups[0]?.name ?? "");
+    expect(restored.content).toBe("v1\n");
+    expect(await store.readBackup("my-agent.md", backups[0]?.name ?? "")).toBe("v1\n");
   });
 
   it("sets and clears an agent model while preserving frontmatter comments", async () => {
@@ -105,7 +110,6 @@ describe("PromptStore ownership", () => {
       "utf8",
     );
     await expect(store.setModel("qq-rp.md", "fake/model-a")).rejects.toMatchObject({
-      status: 409,
       code: "prompt_managed",
     });
     const saved = await store.setModel("qq-rp.md", "fake/model-a", { override: true });

@@ -1,6 +1,12 @@
 import type Database from "better-sqlite3";
 import type { DailyUsage } from "../../domain/audit.js";
-import type { StorePort, UsageDelta } from "../../ports/store.js";
+import type {
+  StorePort,
+  UsageDayTotal,
+  UsageDelta,
+  UsageRangeQuery,
+  UsageRangeResult,
+} from "../../ports/store.js";
 import { emptyUsage, mapUsage, type UsageRow } from "../rows.js";
 
 export function createUsageRepository(db: Database.Database): StorePort["usage"] {
@@ -57,6 +63,63 @@ export function createUsageRepository(db: Database.Database): StorePort["usage"]
         .prepare("SELECT * FROM usage_daily WHERE day = ? ORDER BY cost_usd DESC, prompts DESC")
         .all(day) as UsageRow[];
       return rows.map(mapUsage);
+    },
+    queryRange: (input: UsageRangeQuery): UsageRangeResult => {
+      const filterClauses = ["day >= ?", "day <= ?"];
+      const filterParams: Array<string | number> = [input.from, input.to];
+      if (input.actorQq !== undefined) {
+        filterClauses.push("actor_qq = ?");
+        filterParams.push(input.actorQq);
+      }
+      if (input.projectId !== undefined && input.projectId.length > 0) {
+        filterClauses.push("project_id = ?");
+        filterParams.push(input.projectId);
+      }
+      const rows = db
+        .prepare(
+          `SELECT * FROM usage_daily WHERE ${filterClauses.join(" AND ")}
+           ORDER BY day ASC, cost_usd DESC, prompts DESC`,
+        )
+        .all(...filterParams) as UsageRow[];
+      const mapped = rows.map(mapUsage);
+      const daysMap = new Map<string, UsageDayTotal>();
+      const total = { prompts: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+      for (const row of mapped) {
+        let day = daysMap.get(row.day);
+        if (day === undefined) {
+          day = { day: row.day, prompts: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+          daysMap.set(row.day, day);
+        }
+        day.prompts += row.prompts;
+        day.inputTokens += row.inputTokens;
+        day.outputTokens += row.outputTokens;
+        day.costUsd += row.costUsd;
+        total.prompts += row.prompts;
+        total.inputTokens += row.inputTokens;
+        total.outputTokens += row.outputTokens;
+        total.costUsd += row.costUsd;
+      }
+      const actors = (
+        db
+          .prepare(
+            "SELECT DISTINCT actor_qq FROM usage_daily WHERE day >= ? AND day <= ? ORDER BY actor_qq",
+          )
+          .all(input.from, input.to) as Array<{ actor_qq: number }>
+      ).map((row) => row.actor_qq);
+      const projects = (
+        db
+          .prepare(
+            "SELECT DISTINCT project_id FROM usage_daily WHERE day >= ? AND day <= ? ORDER BY project_id",
+          )
+          .all(input.from, input.to) as Array<{ project_id: string }>
+      ).map((row) => row.project_id);
+      return {
+        rows: mapped,
+        days: [...daysMap.values()],
+        total,
+        actors,
+        projects,
+      };
     },
     recordEvent: (ts: number, actorQq: number, projectId: string, kind: string): void => {
       db.prepare(

@@ -20,6 +20,46 @@ export interface ClaimedRun {
   payloadJson: string;
 }
 
+export interface AuditQuery {
+  limit: number;
+  offset?: number;
+  actorQq?: number;
+  action?: string;
+  /** Inclusive lower timestamp bound (ms). */
+  from?: number;
+  /** Inclusive upper timestamp bound (ms). */
+  to?: number;
+}
+
+export interface AuditQueryResult {
+  entries: AuditRecord[];
+  total: number;
+  actions: string[];
+}
+
+export interface UsageRangeQuery {
+  from: string;
+  to: string;
+  actorQq?: number;
+  projectId?: string;
+}
+
+export interface UsageDayTotal {
+  day: string;
+  prompts: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}
+
+export interface UsageRangeResult {
+  rows: DailyUsage[];
+  days: UsageDayTotal[];
+  total: Omit<UsageDayTotal, "day">;
+  actors: number[];
+  projects: string[];
+}
+
 export interface StorePort {
   conversations: {
     get(chatKey: string): ConversationRecord | null;
@@ -65,6 +105,7 @@ export interface StorePort {
   audit: {
     record(entry: AuditEntry): void;
     listRecent(limit: number): AuditRecord[];
+    query(input: AuditQuery): AuditQueryResult;
     prune(before: number): number;
   };
   usage: {
@@ -74,6 +115,7 @@ export interface StorePort {
     getActorDaily(day: string, actorQq: number): DailyUsage;
     getProjectDaily(day: string, projectId: string): DailyUsage;
     listDaily(day: string): DailyUsage[];
+    queryRange(input: UsageRangeQuery): UsageRangeResult;
     recordEvent(ts: number, actorQq: number, projectId: string, kind: string): void;
     countEvents(actorQq: number, kind: string, since: number): number;
     pruneEvents(before: number): number;

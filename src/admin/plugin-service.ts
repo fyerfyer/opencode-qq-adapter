@@ -5,19 +5,21 @@ import {
   type PluginActionResult,
   PluginInstallError,
   PluginInstaller,
+  type PluginManagerConfigEditor,
   type PluginPackagePreview,
   PluginUiTokenSigner,
   type PluginUninstallResult,
 } from "@opencode-qq/plugin-manager";
 import type { Logger } from "pino";
+import type { ConfigEditor, ConfigSaveResult } from "../config/editor.js";
 import type { AppConfig } from "../config/schema.js";
 import type { AuditEntry } from "../domain/audit.js";
 import type { AuditTrail } from "../observability/audit.js";
 import type { PluginHost, PluginHostStatus, PluginStatus } from "../plugins/host.js";
 import type { PluginAdminActor, PluginAdminResult } from "../plugins/sdk.js";
 import { PLUGIN_UI_PROTOCOL_VERSION } from "../plugins/ui-protocol.js";
-import type { ConfigEditor, ConfigSaveResult } from "./config-editor.js";
-import { AdminError } from "./errors.js";
+import { MaintenanceBusyError } from "../util/errors.js";
+import { AdminError, mapAdminError } from "./errors.js";
 
 export interface AdminPluginStatus extends PluginStatus {
   managed: boolean;
@@ -93,7 +95,7 @@ export class AdminPluginService {
         : new PluginInstaller({
             config: options.config,
             configPath: options.configPath,
-            configEditor: options.configEditor,
+            configEditor: createPluginManagerConfigEditor(options.configEditor),
             host: options.host,
             coreVersion: options.version,
             logger: options.logger,
@@ -281,10 +283,10 @@ export class AdminPluginService {
     try {
       result = await host.dispatchAdmin(pluginId, request, path, actor);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (/正在重载/.test(message)) {
-        throw new AdminError(409, "plugin_busy", message);
+      if (error instanceof MaintenanceBusyError) {
+        throw new AdminError(409, "plugin_busy", error.message);
       }
+      const message = error instanceof Error ? error.message : String(error);
       throw new AdminError(
         /unknown plugin|not loaded/.test(message) ? 404 : 500,
         "plugin_admin_failed",
@@ -452,4 +454,27 @@ export class AdminPluginService {
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Plugin Manager detects config conflicts through a `status` field on thrown
+ * errors. Keep that package contract intact while ConfigEditor stays free of
+ * HTTP status semantics.
+ */
+export function createPluginManagerConfigEditor(editor: ConfigEditor): PluginManagerConfigEditor {
+  return {
+    get enabled() {
+      return editor.enabled;
+    },
+    read: () => editor.read(),
+    async mutate(mutator, expectedHash) {
+      try {
+        return await editor.mutate(mutator, expectedHash);
+      } catch (error) {
+        const mapped = mapAdminError(error);
+        if (mapped === null) throw error;
+        throw new AdminError(mapped.status, mapped.code, mapped.message, mapped.details ?? []);
+      }
+    },
+  };
 }

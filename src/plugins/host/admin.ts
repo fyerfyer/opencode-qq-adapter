@@ -1,3 +1,4 @@
+import { MaintenanceBusyError } from "../../util/errors.js";
 import type { PluginAdminActor, PluginAdminResult } from "../sdk.js";
 import { dispatchAdminRoute, resolveAdminUiAsset, resolveAdminUiPage } from "./admin-ui.js";
 import { requireCapability } from "./convert.js";
@@ -19,7 +20,7 @@ export class PluginAdminDispatcher {
     actor: PluginAdminActor,
   ): Promise<PluginAdminResult | null> {
     if (this.#registry.maintenance) {
-      throw new Error("插件正在重载，请稍后重试。");
+      throw new MaintenanceBusyError("插件正在重载，请稍后重试。");
     }
     return this.#registry.track(this.#dispatch(pluginId, request, path, actor));
   }
