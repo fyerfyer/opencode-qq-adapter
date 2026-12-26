@@ -13,7 +13,9 @@
  *   QQ_E2E_CHART   path (in the bridge workspace) used for outbound image test
  *   QQ_E2E_IMAGE   local image sent to the bot (default tests/fixtures/red.png)
  *   QQ_E2E_PROJECT project id used by !use (default: demo)
- *   QQ_E2E_MODEL   optional vision-capable model, e.g. provider/model
+ *
+ * The selected project's Agent must use a vision-capable model; configure it in
+ * OpenCode or on the Agents page before running.
  */
 import { readFile } from "node:fs/promises";
 
@@ -35,16 +37,11 @@ const peerId = Number(required("QQ_PEER_ID"));
 const chartPath = env.QQ_E2E_CHART ?? "var/e2e-chart.png";
 const imagePath = env.QQ_E2E_IMAGE ?? "tests/fixtures/red.png";
 const project = env.QQ_E2E_PROJECT ?? "demo";
-const model = env.QQ_E2E_MODEL?.trim() ?? "";
 
 async function main(): Promise<void> {
   const started = Math.floor(Date.now() / 1000) - 1;
   await send(`!use ${project}`);
   await delay(500);
-  if (model.length > 0) {
-    await send(`!model ${model}`);
-    await delay(500);
-  }
   await send("!new");
   await delay(500);
 
