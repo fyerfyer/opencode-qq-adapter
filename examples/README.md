@@ -22,8 +22,7 @@ From the repository root:
 
 ```bash
 pnpm install
-pnpm build:sdk
-pnpm build:plugin-ui
+pnpm build:packages
 cp packages/plugin-ui/dist/index.js examples/ui-plugin/ui/sdk.js
 ```
 

@@ -26,7 +26,7 @@ The browser cannot import an npm package in a zero-build example, so copy the
 compiled single-file client next to the example page:
 
 ```bash
-pnpm build:plugin-ui
+pnpm build:packages
 cp packages/plugin-ui/dist/index.js examples/ui-plugin/ui/sdk.js
 ```
 

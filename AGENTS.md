@@ -33,8 +33,9 @@ pnpm test           # vitest run（unit + contract + integration）
 pnpm test:contract
 pnpm test:integration
 pnpm test:e2e       # 先 build，再跑 Playwright（WebUI / 插件 UI）
-pnpm dev            # tsx watch 启动 bridge
-pnpm dev:ui         # WebUI Vite 开发服务器
+pnpm dev            # tsx watch 启动 bridge（predev 构建 workspace 包）
+pnpm dev:webui      # fixture + WebUI Vite HMR（--real 接真实 bridge）
+pnpm build:packages # 只构建 packages/*（排除 webui）
 pnpm setup / pnpm doctor / pnpm config:validate
 pnpm test:qq / pnpm test:qq:media   # 真实 NapCat 环境 live 验证（手动）
 ```

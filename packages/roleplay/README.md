@@ -166,11 +166,7 @@ From the monorepo:
 
 ```bash
 pnpm install
-pnpm build:sdk
-pnpm build:memory
-pnpm build:judge
-pnpm build:plugin-manager
-pnpm build:roleplay
+pnpm build:packages
 ```
 
 ### Configure the bridge
@@ -192,9 +188,8 @@ projects:
     path: ~/.local/share/opencode-qq/plugins/roleplay/personas
     description: Roleplay personas
     # The org-wide core Agent. Model comes from its frontmatter (`model:`),
-    # edited on the core Agents page; keep model: null here.
+    # edited on the core Agents page; no project model field exists in v3.
     agent: qq-code
-    model: null
     hidden: true
     managed_by: roleplay
 

@@ -123,7 +123,7 @@ plugins:
 ## 开发与测试
 
 ```bash
-pnpm build:sdk && pnpm build:judge
+pnpm build:packages
 pnpm --dir packages/automation typecheck
 pnpm --dir packages/automation build
 pnpm vitest run tests/unit/automation-package.test.ts
