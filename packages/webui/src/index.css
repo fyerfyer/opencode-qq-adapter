@@ -11,7 +11,7 @@
 :root {
   --background: #f7f4ff;
   --foreground: #241c3a;
-  --card: rgba(255, 255, 255, 0.78);
+  --card: rgba(255, 255, 255, 0.88);
   --card-foreground: #241c3a;
   --popover: rgba(255, 255, 255, 0.96);
   --popover-foreground: #241c3a;
@@ -62,7 +62,7 @@
 .dark {
   --background: #0f0b1a;
   --foreground: #f5f1ff;
-  --card: rgba(28, 22, 46, 0.72);
+  --card: rgba(28, 22, 46, 0.86);
   --card-foreground: #f5f1ff;
   --popover: rgba(27, 21, 45, 0.96);
   --popover-foreground: #f5f1ff;
@@ -180,7 +180,6 @@
     min-height: 100svh;
     background-color: var(--background);
     background-image: var(--aurora);
-    background-attachment: fixed;
     font-family: var(--font-sans);
   }
   code,
@@ -201,8 +200,6 @@
   border: 1px solid var(--border);
   background: var(--card);
   box-shadow: var(--shadow-card);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
 }
 
 @utility brand-gradient {

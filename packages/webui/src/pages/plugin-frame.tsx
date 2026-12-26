@@ -179,7 +179,7 @@ export function PluginFramePage() {
   return (
     <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       {frameState !== "ready" && (
-        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-background/75 p-6 text-center backdrop-blur-md">
+        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-background/90 p-6 text-center">
           {frameState === "connecting" ? (
             <>
               <LoaderCircle className="size-5 animate-spin text-primary" aria-hidden="true" />

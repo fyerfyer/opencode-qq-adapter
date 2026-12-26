@@ -55,7 +55,7 @@ export function Metric({
     </>
   );
   const classes = cn(
-    "min-w-0 rounded-2xl border border-border bg-card/65 px-4 py-3 text-left shadow-[var(--shadow-soft)] backdrop-blur-xl transition-colors duration-150",
+    "min-w-0 rounded-2xl border border-border bg-card/80 px-4 py-3 text-left shadow-[var(--shadow-soft)] transition-colors duration-150",
     onClick !== undefined &&
       "cursor-pointer hover:border-primary/30 hover:bg-card/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
     className,

@@ -1,18 +1,53 @@
 import { LoaderCircle } from "lucide-react";
+import { type ComponentType, lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useAuth } from "@/auth/auth-provider";
+import { LoadingState } from "@/components/common/data-state";
 import { AppShell } from "@/components/layout/app-shell";
 import { Toaster } from "@/components/ui/sonner";
-import { AccessPage } from "@/pages/access";
-import { AgentsPage } from "@/pages/agents";
-import { AuditPage } from "@/pages/audit";
-import { DashboardPage } from "@/pages/dashboard";
 import { LoginPage } from "@/pages/login";
-import { PluginFramePage } from "@/pages/plugin-frame";
-import { PluginsPage } from "@/pages/plugins";
-import { ProjectsPage } from "@/pages/projects";
-import { SettingsPage } from "@/pages/settings";
-import { UsagePage } from "@/pages/usage";
+
+const DashboardPage = lazy(() =>
+  import("@/pages/dashboard").then((module) => ({ default: module.DashboardPage })),
+);
+const AccessPage = lazy(() =>
+  import("@/pages/access").then((module) => ({ default: module.AccessPage })),
+);
+const ProjectsPage = lazy(() =>
+  import("@/pages/projects").then((module) => ({ default: module.ProjectsPage })),
+);
+const AgentsPage = lazy(() =>
+  import("@/pages/agents").then((module) => ({ default: module.AgentsPage })),
+);
+const AuditPage = lazy(() =>
+  import("@/pages/audit").then((module) => ({ default: module.AuditPage })),
+);
+const UsagePage = lazy(() =>
+  import("@/pages/usage").then((module) => ({ default: module.UsagePage })),
+);
+const PluginsPage = lazy(() =>
+  import("@/pages/plugins").then((module) => ({ default: module.PluginsPage })),
+);
+const PluginFramePage = lazy(() =>
+  import("@/pages/plugin-frame").then((module) => ({ default: module.PluginFramePage })),
+);
+const SettingsPage = lazy(() =>
+  import("@/pages/settings").then((module) => ({ default: module.SettingsPage })),
+);
+
+function Page({ component: Component }: { component: ComponentType }) {
+  return (
+    <Suspense
+      fallback={
+        <div className="py-4">
+          <LoadingState rows={6} />
+        </div>
+      }
+    >
+      <Component />
+    </Suspense>
+  );
+}
 
 export function App() {
   const { status } = useAuth();
@@ -43,17 +78,17 @@ export function App() {
     <>
       <Routes>
         <Route element={<AppShell />}>
-          <Route index element={<DashboardPage />} />
-          <Route path="access" element={<AccessPage />} />
-          <Route path="projects" element={<ProjectsPage />} />
-          <Route path="agents" element={<AgentsPage />} />
+          <Route index element={<Page component={DashboardPage} />} />
+          <Route path="access" element={<Page component={AccessPage} />} />
+          <Route path="projects" element={<Page component={ProjectsPage} />} />
+          <Route path="agents" element={<Page component={AgentsPage} />} />
           <Route path="prompts" element={<Navigate to="/agents" replace />} />
-          <Route path="audit" element={<AuditPage />} />
-          <Route path="usage" element={<UsagePage />} />
-          <Route path="plugins" element={<PluginsPage />} />
-          <Route path="plugins/:pluginId/:pageId?" element={<PluginFramePage />} />
+          <Route path="audit" element={<Page component={AuditPage} />} />
+          <Route path="usage" element={<Page component={UsagePage} />} />
+          <Route path="plugins" element={<Page component={PluginsPage} />} />
+          <Route path="plugins/:pluginId/:pageId?" element={<Page component={PluginFramePage} />} />
           <Route path="roleplay" element={<Navigate to="/plugins/roleplay" replace />} />
-          <Route path="settings" element={<SettingsPage />} />
+          <Route path="settings" element={<Page component={SettingsPage} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

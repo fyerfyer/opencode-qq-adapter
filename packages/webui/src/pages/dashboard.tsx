@@ -23,6 +23,7 @@ import { Metric } from "@/components/common/metric";
 import { PageHeader } from "@/components/common/page-header";
 import { StatusBadge } from "@/components/common/status-badge";
 import { StatusDot, type StatusTone } from "@/components/common/status-dot";
+import { NapCatLoginCard } from "@/components/napcat-login-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -120,7 +121,7 @@ export function DashboardPage() {
       </div>
 
       <Collapsible>
-        <div className="overflow-hidden rounded-[26px] border border-white/70 bg-white/80 shadow-[0_18px_45px_-28px_rgba(124,92,252,0.65)] backdrop-blur-2xl dark:border-white/10 dark:bg-card/80">
+        <div className="overflow-hidden rounded-[26px] border border-border bg-card/95 shadow-[0_18px_45px_-28px_rgba(124,92,252,0.65)]">
           <CollapsibleTrigger asChild>
             <button
               type="button"
@@ -131,7 +132,7 @@ export function DashboardPage() {
               </span>
               <span className="min-w-0 flex-1 text-sm font-semibold tracking-tight">健康详情</span>
               <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <StatusDot tone={healthTone} pulse={healthTone === "ok"} />
+                <StatusDot tone={healthTone} />
                 <span>
                   {healthTone === "ok"
                     ? "本地服务已连接"
@@ -187,6 +188,8 @@ export function DashboardPage() {
         </div>
       </Collapsible>
 
+      <NapCatLoginCard />
+
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)]">
         <Card density="compact" className="min-w-0">
           <CardHeader className="flex flex-row items-center justify-between gap-2">
@@ -206,7 +209,7 @@ export function DashboardPage() {
               />
             ) : (
               <Table containerClassName="max-h-[28rem] overflow-auto">
-                <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xl">
+                <TableHeader className="sticky top-0 z-10 bg-card/95">
                   <TableRow>
                     <TableHead>Run</TableHead>
                     <TableHead>项目</TableHead>

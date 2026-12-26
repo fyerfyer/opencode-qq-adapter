@@ -8,10 +8,14 @@ import {
 import { useCallback } from "react";
 import { api, errorMessage } from "@/api/client";
 
-export interface ApiQueryOptions {
+export interface ApiQueryOptions<T = unknown> {
+  /** Disabled queries do not fetch or poll; cached data stays available for hidden views. */
   enabled?: boolean;
-  /** Poll interval (ms). TanStack Query pauses polling while the tab is hidden. */
-  intervalMs?: number;
+  /**
+   * Poll interval (ms), or a callback deriving it from the latest data.
+   * TanStack Query pauses polling while the tab is hidden.
+   */
+  intervalMs?: number | ((data: T | null) => number | false);
   /** Override the QueryClient default stale time for this query. */
   staleTime?: number;
   /** Keep the previous result visible while a new key loads (filters/pagination). */
@@ -79,7 +83,7 @@ export function useApiInvalidate(): (prefixes: string | string[]) => Promise<voi
  */
 export function useApiQuery<T>(
   path: string | null,
-  options: ApiQueryOptions = {},
+  options: ApiQueryOptions<T> = {},
 ): ApiQueryResult<T> {
   const { enabled = true, intervalMs, staleTime, keepPreviousData = false } = options;
   const client = useQueryClient();
@@ -91,7 +95,16 @@ export function useApiQuery<T>(
     ...(staleTime !== undefined ? { staleTime } : {}),
     retry: 1,
     refetchOnWindowFocus: false,
-    refetchInterval: active && intervalMs !== undefined ? intervalMs : false,
+    refetchInterval:
+      active && intervalMs !== undefined
+        ? (query) => {
+            if (typeof intervalMs === "function") {
+              const current = query.state.data as T | undefined;
+              return intervalMs(current === undefined ? null : current);
+            }
+            return intervalMs;
+          }
+        : false,
     refetchIntervalInBackground: false,
     ...(keepPreviousData ? { placeholderData: keepPreviousDataFn } : {}),
   });
@@ -118,7 +131,7 @@ export function useApiQuery<T>(
     [client, path],
   );
 
-  const data: T | null = active && query.data !== undefined ? (query.data as T) : null;
+  const data: T | null = path !== null && query.data !== undefined ? (query.data as T) : null;
   const error = active && query.error !== null ? errorMessage(query.error) : null;
   const hasData = data !== null;
   const loading = active && query.isPending && !hasData;

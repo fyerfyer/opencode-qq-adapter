@@ -106,7 +106,7 @@ export function AppShell() {
 
   return (
     <div className="flex h-svh w-full overflow-hidden">
-      <aside className="m-3 hidden w-60 shrink-0 rounded-2xl border border-border bg-card p-3 shadow-[var(--shadow-card)] backdrop-blur-xl md:flex md:flex-col">
+      <aside className="m-3 hidden w-60 shrink-0 rounded-2xl border border-border bg-card p-3 shadow-[var(--shadow-card)] md:flex md:flex-col">
         {nav}
       </aside>
 
@@ -121,7 +121,7 @@ export function AppShell() {
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="shrink-0 px-4 pt-3 md:px-6 md:pt-4 lg:px-7">
-          <header className="mx-auto flex h-14 w-full max-w-[1500px] items-center gap-2 rounded-full border border-white/70 bg-white/80 px-3 shadow-[0_18px_45px_-28px_rgba(124,92,252,0.55)] backdrop-blur-2xl dark:border-white/10 dark:bg-card/80 md:px-5">
+          <header className="mx-auto flex h-14 w-full max-w-[1500px] items-center gap-2 rounded-full border border-border bg-card/95 px-3 shadow-[0_18px_45px_-28px_rgba(124,92,252,0.55)] md:px-5">
             <Button
               variant="ghost"
               size="icon-sm"

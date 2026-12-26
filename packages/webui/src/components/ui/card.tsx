@@ -13,7 +13,7 @@ function Card({
       data-slot="card"
       data-density={density}
       className={cn(
-        "group/card flex flex-col gap-4 rounded-xl border border-border bg-card py-4 text-card-foreground shadow-[var(--shadow-card)] backdrop-blur-xl",
+        "group/card flex flex-col gap-4 rounded-xl border border-border bg-card py-4 text-card-foreground shadow-[var(--shadow-card)]",
         "data-[density=compact]:gap-3 data-[density=compact]:py-3",
         className,
       )}

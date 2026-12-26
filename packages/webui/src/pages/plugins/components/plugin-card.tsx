@@ -83,7 +83,7 @@ export function PluginCard({
   return (
     <article
       data-slot="plugin-card"
-      className="rounded-xl border border-border bg-card/55 p-3.5 shadow-[var(--shadow-soft)] backdrop-blur-xl transition-colors duration-150 hover:border-primary/25"
+      className="rounded-xl border border-border bg-card/85 p-3.5 shadow-[var(--shadow-soft)] transition-colors duration-150 hover:border-primary/25"
     >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
         <div

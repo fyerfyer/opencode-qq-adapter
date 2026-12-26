@@ -18,8 +18,10 @@ async function copyValue(value: string, label: string): Promise<void> {
   }
 }
 
-export function OpenCodeResourcesSettings() {
-  const query = useApiQuery<OpenCodeResourcesSnapshot>("/opencode/resources");
+export function OpenCodeResourcesSettings({ active }: { active: boolean }) {
+  const query = useApiQuery<OpenCodeResourcesSnapshot>("/opencode/resources", {
+    enabled: active,
+  });
   const invalidate = useApiInvalidate();
   const { data, error, loading, refresh } = query;
 

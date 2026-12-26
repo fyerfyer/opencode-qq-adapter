@@ -21,17 +21,8 @@ const children = new Set<ChildProcess>();
 let stopping = false;
 
 function buildPackages(): void {
-  for (const script of [
-    "build:sdk",
-    "build:plugin-manager",
-    "build:judge",
-    "build:plugin-ui",
-    "build:memory",
-    "build:roleplay",
-  ]) {
-    console.log(`[dev:webui] ${script}`);
-    execFileSync(pnpm, [script], { cwd: root, stdio: "inherit" });
-  }
+  console.log("[dev:webui] build:packages");
+  execFileSync(pnpm, ["run", "build:packages"], { cwd: root, stdio: "inherit" });
 }
 
 function start(command: string, args: string[], env: NodeJS.ProcessEnv = {}): ChildProcess {

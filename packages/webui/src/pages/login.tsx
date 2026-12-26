@@ -45,7 +45,7 @@ export function LoginPage() {
       />
 
       <main className="relative w-full max-w-md">
-        <div className="relative rounded-[28px] border border-border bg-card/80 p-7 shadow-[var(--shadow-card)] backdrop-blur-2xl sm:p-9">
+        <div className="relative rounded-[28px] border border-border bg-card/95 p-7 shadow-[var(--shadow-card)] sm:p-9">
           <Button
             variant="ghost"
             size="icon-sm"

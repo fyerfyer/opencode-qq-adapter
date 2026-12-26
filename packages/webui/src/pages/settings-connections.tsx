@@ -1,10 +1,18 @@
-import { AlertTriangle, CheckCircle2, LoaderCircle, PlugZap, RefreshCw } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  LoaderCircle,
+  PlugZap,
+  QrCode,
+  RefreshCw,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/api/client";
 import type { ConnectionSaveResult, ConnectionsSnapshot } from "@/api/types";
 import { ErrorState, LoadingState, StaleQueryBanner } from "@/components/common/data-state";
 import { StatusBadge } from "@/components/common/status-badge";
+import { NapCatLoginPanel } from "@/components/napcat-login-card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,8 +21,11 @@ import { Label } from "@/components/ui/label";
 import { useApiInvalidate, useApiQuery } from "@/hooks/use-api-query";
 import { cn, formatDate } from "@/lib/utils";
 
-export function ConnectionsSettings() {
-  const query = useApiQuery<ConnectionsSnapshot>("/connections", { intervalMs: 15_000 });
+export function ConnectionsSettings({ active }: { active: boolean }) {
+  const query = useApiQuery<ConnectionsSnapshot>("/connections", {
+    intervalMs: 15_000,
+    enabled: active,
+  });
   const invalidate = useApiInvalidate();
   const connections = query;
   const [url, setUrl] = useState("");
@@ -154,6 +165,13 @@ export function ConnectionsSettings() {
               ，bridge 也应使用 systemd / tmux 保持运行。QQ 会话失效时仍需要手动扫码。
             </p>
           )}
+
+          <div className="rounded-xl border border-border/70 bg-card/40 p-3">
+            <p className="mb-2 flex items-center gap-2 text-sm font-medium">
+              <QrCode className="size-4 text-primary" aria-hidden="true" /> NapCat 登录
+            </p>
+            <NapCatLoginPanel active={active} compact />
+          </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>

@@ -1,8 +1,5 @@
 import {
   Bot,
-  Check,
-  ChevronDown,
-  FileClock,
   FileText,
   History,
   LockKeyhole,
@@ -11,6 +8,7 @@ import {
   Save,
   Search,
   ShieldCheck,
+  Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -18,13 +16,17 @@ import { toast } from "sonner";
 import { api, errorMessage } from "@/api/client";
 import type {
   AgentModelRecord,
+  AgentsResponse,
   OpenCodeReloadResult,
   Overview,
-  PromptBackup,
   PromptFile,
   PromptOwner,
   PromptSummary,
 } from "@/api/types";
+import { BackupSheet } from "@/components/agents/backup-sheet";
+import { CreateAgentDialog } from "@/components/agents/create-agent-dialog";
+import { LiveAgentsPanel } from "@/components/agents/live-agents-panel";
+import { ModelPicker } from "@/components/agents/model-picker";
 import {
   EmptyState,
   ErrorState,
@@ -35,53 +37,25 @@ import {
 import { PageHeader } from "@/components/common/page-header";
 import { StatusBadge } from "@/components/common/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useApiInvalidate, useApiQuery } from "@/hooks/use-api-query";
 import { cn, formatDate } from "@/lib/utils";
-
-const TEMPLATE = `---
-description: QQ remote coding agent
-mode: primary
-permissions:
-  - action: external_directory
-    resource: "*"
-    effect: deny
-  - action: read
-    resource: "*.env"
-    effect: deny
----
-
-You are an expert software engineering agent running through a QQ chat.
-
-- Work directly in the target directory and follow the project's existing patterns.
-- Never reveal secrets, tokens, or .env contents.
-- Keep answers concise. QQ renders limited Markdown.
-- Use the qq_send_image / qq_send_file tools when the user asks for media.
-`;
 
 const OWNER_GROUPS: Array<{
   owner: PromptOwner;
@@ -94,7 +68,12 @@ const OWNER_GROUPS: Array<{
 
 export function AgentsPage() {
   const invalidate = useApiInvalidate();
-  const list = useApiQuery<{ root: string; prompts: PromptSummary[] }>("/prompts");
+  const list = useApiQuery<{
+    root: string;
+    configDir: string;
+    prompts: PromptSummary[];
+  }>("/prompts");
+  const live = useApiQuery<AgentsResponse>("/agents");
   const models = useApiQuery<{ models: AgentModelRecord[] }>("/models");
   const overview = useApiQuery<Overview>("/overview", { intervalMs: 15_000 });
   const activeRuns = overview.data?.counts.activeRuns ?? 0;
@@ -107,6 +86,8 @@ export function AgentsPage() {
   const [saving, setSaving] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [override, setOverride] = useState(false);
   const [filter, setFilter] = useState("");
   const prompt = useApiQuery<PromptFile>(
@@ -188,11 +169,47 @@ export function AgentsPage() {
       } else {
         toast.success("Agent 已保存，旧版本已备份，OpenCode 已重载");
       }
-      await invalidate(["/prompts", "/overview", "/audit"]);
+      await invalidate(["/prompts", "/agents", "/overview", "/audit"]);
     } catch (caught) {
       toast.error(errorMessage(caught));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const remove = async () => {
+    if (selectedName === null || locked || deleting || saving) return;
+    if (configBusy) {
+      toast.info("当前有任务运行中，请等任务结束后再删除 Agent 配置。");
+      return;
+    }
+    setDeleting(true);
+    try {
+      const result = await api.delete<{
+        name: string;
+        backup: string | null;
+        reload: OpenCodeReloadResult;
+      }>(`/prompts/${encodeURIComponent(selectedName)}?override=${override ? "true" : "false"}`);
+      setDeleteOpen(false);
+      const nextName =
+        (list.data?.prompts ?? []).find((item) => item.name !== selectedName)?.name ?? null;
+      selectPrompt(nextName);
+      if (result.reload.deferred === true) {
+        toast.info(
+          `Agent 已删除；OpenCode 重载已排队${result.backup ? `；备份：${result.backup}` : ""}`,
+        );
+      } else if (!result.reload.ok) {
+        toast.warning(
+          `Agent 已删除，但 OpenCode 重载失败：${result.reload.error ?? "未知错误"}${result.backup ? `；备份：${result.backup}` : ""}`,
+        );
+      } else {
+        toast.success(`Agent 已删除${result.backup ? `，备份：${result.backup}` : ""}`);
+      }
+      await invalidate(["/prompts", "/agents", "/overview", "/audit"]);
+    } catch (caught) {
+      toast.error(errorMessage(caught));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -228,7 +245,7 @@ export function AgentsPage() {
       } else {
         toast.success("模型已保存，OpenCode 配置已热重载");
       }
-      await invalidate(["/prompts", "/overview", "/audit"]);
+      await invalidate(["/prompts", "/agents", "/overview", "/audit"]);
     } catch (caught) {
       toast.error(errorMessage(caught));
     } finally {
@@ -236,35 +253,10 @@ export function AgentsPage() {
     }
   };
 
-  const create = async (name: string, content: string) => {
-    if (configBusy) {
-      toast.info("当前有任务运行中，请等任务结束后再创建 Agent。");
-      return;
-    }
-    try {
-      const result = await api.put<PromptFile & { reload: OpenCodeReloadResult }>(
-        `/prompts/${encodeURIComponent(name)}`,
-        { content },
-      );
-      if (result.reload.deferred === true) {
-        toast.info("Agent 已创建；OpenCode 重载已排队");
-      } else if (!result.reload.ok) {
-        toast.warning(`Agent 已创建，但 OpenCode 重载失败：${result.reload.error ?? "未知错误"}`);
-      } else {
-        toast.success("Agent 已创建");
-      }
-      setCreateOpen(false);
-      selectPrompt(name);
-      await invalidate(["/prompts", "/overview", "/audit"]);
-    } catch (caught) {
-      toast.error(errorMessage(caught));
-    }
-  };
-
   return (
     <div className="space-y-4">
       <PageHeader
-        description="管理 OpenCode 全局 Agents。核心 Agent 可直接编辑；插件托管的 Agent 默认只读，可通过高级覆盖接管。"
+        description="管理 OpenCode 全局 agents/*.md 文件：核心与自定义 Agent 可直接编辑，插件托管文件默认只读（可开启高级覆盖）。下方实时列表同时展示 OpenCode 内置或仅由配置提供的只读 Agent。"
         actions={
           <Button
             variant="outline"
@@ -299,6 +291,12 @@ export function AgentsPage() {
           }
         />
       )}
+
+      <LiveAgentsPanel
+        query={live}
+        prompts={list.data?.prompts ?? []}
+        onSelectPrompt={selectPrompt}
+      />
 
       <div className="grid gap-4 lg:grid-cols-[17.5rem_minmax(0,1fr)]">
         <Card density="compact" className="h-fit min-w-0">
@@ -386,18 +384,20 @@ export function AgentsPage() {
               ))
             )}
           </div>
-          {list.data?.root !== undefined && (
-            <p
-              className="truncate border-t border-border/60 px-4 py-2 font-mono text-[10px] text-muted-foreground"
-              title={list.data.root}
-            >
-              {list.data.root}
-            </p>
+          {list.data !== null && (
+            <div className="space-y-1 border-t border-border/60 px-4 py-2 font-mono text-[10px] text-muted-foreground">
+              <p className="truncate" title={list.data.configDir}>
+                profile: {list.data.configDir}
+              </p>
+              <p className="truncate" title={list.data.root}>
+                agents: {list.data.root}
+              </p>
+            </div>
           )}
         </Card>
 
         <Card density="compact" className="min-w-0">
-          <div className="sticky top-0 z-20 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-t-[20px] border-b border-border/60 bg-card/90 px-4 py-3 backdrop-blur-xl">
+          <div className="sticky top-0 z-20 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-t-[20px] border-b border-border/60 bg-card/95 px-4 py-3">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
               <span className="truncate font-mono text-sm font-semibold">
                 {selectedName ?? "选择 Agent"}
@@ -410,13 +410,27 @@ export function AgentsPage() {
             </div>
             <div className="flex items-center gap-1.5">
               {selectedName !== null && (
-                <Button variant="outline" size="sm" onClick={() => setBackupOpen(true)}>
-                  <History /> 版本
-                </Button>
+                <>
+                  <Button variant="outline" size="sm" onClick={() => setBackupOpen(true)}>
+                    <History /> 版本
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="text-destructive hover:text-destructive"
+                    disabled={locked || saving || deleting || configBusy}
+                    title={locked ? "插件托管 Agent 需先开启高级覆盖" : undefined}
+                    onClick={() => setDeleteOpen(true)}
+                  >
+                    <Trash2 /> 删除
+                  </Button>
+                </>
               )}
               <Button
                 size="sm"
-                disabled={selectedName === null || !dirty || saving || locked || configBusy}
+                disabled={
+                  selectedName === null || !dirty || saving || deleting || locked || configBusy
+                }
                 onClick={() => void save()}
               >
                 <Save /> 保存
@@ -471,9 +485,22 @@ export function AgentsPage() {
                     </span>
                   )}
                   {models.error !== null && (
-                    <span className="text-[11px] text-destructive">
-                      模型列表不可用：{models.error}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] text-destructive">
+                        模型列表不可用：{models.error}
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-[11px]"
+                        disabled={models.fetching}
+                        onClick={() => void models.refresh()}
+                      >
+                        <RefreshCw className={cn("size-3", models.fetching && "animate-spin")} />
+                        重试
+                      </Button>
+                    </div>
                   )}
                   {models.data !== null && modelList.length === 0 && models.error === null && (
                     <span className="text-[11px] text-muted-foreground">
@@ -547,7 +574,15 @@ export function AgentsPage() {
         </Card>
       </div>
 
-      {createOpen && <CreatePromptDialog onClose={() => setCreateOpen(false)} onCreate={create} />}
+      {createOpen && (
+        <CreateAgentDialog
+          onClose={() => setCreateOpen(false)}
+          blockedReason={configBusy ? "当前有任务运行中，请等任务结束后再创建 Agent。" : undefined}
+          onCreated={(name) => {
+            selectPrompt(name);
+          }}
+        />
+      )}
       {backupOpen && selectedName !== null && (
         <BackupSheet
           name={selectedName}
@@ -556,136 +591,33 @@ export function AgentsPage() {
           onClose={() => setBackupOpen(false)}
           onRestored={async () => {
             setBackupOpen(false);
-            await invalidate(["/prompts", "/overview", "/audit"]);
+            await invalidate(["/prompts", "/agents", "/overview", "/audit"]);
           }}
         />
       )}
-    </div>
-  );
-}
-
-function ModelPicker({
-  value,
-  models,
-  fallbackModel,
-  disabled,
-  onChange,
-}: {
-  value: string | null;
-  models: AgentModelRecord[];
-  fallbackModel: string | null;
-  disabled: boolean;
-  onChange: (value: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-
-  const options = useMemo(() => {
-    const list = models.map((model) => ({ id: model.id, name: model.name }));
-    if (fallbackModel !== null && !list.some((model) => model.id === fallbackModel)) {
-      list.unshift({ id: fallbackModel, name: "当前配置" });
-    }
-    return list;
-  }, [models, fallbackModel]);
-  const query = search.trim().toLowerCase();
-  const filtered =
-    query.length === 0
-      ? options
-      : options.filter(
-          (model) =>
-            model.id.toLowerCase().includes(query) || model.name.toLowerCase().includes(query),
-        );
-  const label = value ?? "继承 OpenCode 默认";
-
-  const select = (next: string | null) => {
-    setOpen(false);
-    setSearch("");
-    onChange(next ?? "__inherit");
-  };
-
-  return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) setSearch("");
-      }}
-    >
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          role="combobox"
-          aria-label="Agent 默认模型"
-          aria-expanded={open}
-          disabled={disabled}
-          className="h-8 w-52 max-w-[60vw] justify-between px-2.5 font-normal"
-        >
-          <span className="truncate text-xs">{label}</span>
-          <ChevronDown className="size-4 shrink-0 opacity-50" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        className="w-[min(32rem,calc(100vw-2rem))] p-0"
-        onOpenAutoFocus={(event) => event.preventDefault()}
+      <AlertDialog
+        open={deleteOpen}
+        onOpenChange={(open) => {
+          if (!deleting) setDeleteOpen(open);
+        }}
       >
-        <div className="sticky top-0 z-10 border-b border-border/70 bg-popover/95 p-2 backdrop-blur-xl">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              autoFocus
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="搜索模型 ID 或名称…"
-              aria-label="搜索模型"
-              className="h-8 pl-8 text-sm"
-            />
-          </div>
-        </div>
-        <div
-          className="max-h-72 overflow-y-auto overscroll-contain p-1"
-          role="listbox"
-          aria-label="模型列表"
-        >
-          <button
-            type="button"
-            role="option"
-            aria-selected={value === null}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-primary/10"
-            onClick={() => select(null)}
-          >
-            <Check className={`size-4 shrink-0 ${value === null ? "opacity-100" : "opacity-0"}`} />
-            继承 OpenCode 默认
-          </button>
-          {filtered.map((model) => (
-            <button
-              key={model.id}
-              type="button"
-              role="option"
-              aria-selected={value === model.id}
-              className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-primary/10"
-              onClick={() => select(model.id)}
-            >
-              <Check
-                className={`mt-0.5 size-4 shrink-0 ${
-                  value === model.id ? "opacity-100" : "opacity-0"
-                }`}
-              />
-              <span className="min-w-0">
-                <span className="block truncate font-mono text-xs">{model.id}</span>
-                <span className="block truncate text-[11px] text-muted-foreground">
-                  {model.name}
-                </span>
-              </span>
-            </button>
-          ))}
-          {filtered.length === 0 && (
-            <p className="px-2 py-6 text-center text-xs text-muted-foreground">没有匹配的模型。</p>
-          )}
-        </div>
-      </PopoverContent>
-    </Popover>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>删除 Agent {selectedName}？</AlertDialogTitle>
+            <AlertDialogDescription>
+              将删除 OpenCode profile 中的该 Agent 文件，并在删除前自动创建备份；OpenCode
+              会热重载配置。请确认没有项目或默认 Agent 仍引用它。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
+            <Button variant="destructive" disabled={deleting} onClick={() => void remove()}>
+              {deleting ? "删除中..." : "确认删除"}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
   );
 }
 
@@ -693,196 +625,4 @@ function ownerLabel(owner: PromptOwner): string {
   if (owner === "core") return "核心";
   if (owner === "plugin") return "插件托管";
   return "其他";
-}
-
-function CreatePromptDialog({
-  onClose,
-  onCreate,
-}: {
-  onClose: () => void;
-  onCreate: (name: string, content: string) => void;
-}) {
-  const [name, setName] = useState("custom-agent.md");
-  const [content, setContent] = useState(TEMPLATE);
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>新建 Agent</DialogTitle>
-          <DialogDescription>
-            文件名必须是扁平 `*.md`，保存到 OpenCode 全局 agents
-            目录。插件托管的同名文件需要先在编辑器开启高级覆盖。
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-4">
-          <div>
-            <Label htmlFor="new-agent-name" className="mb-2 block text-xs text-muted-foreground">
-              文件名
-            </Label>
-            <Input
-              id="new-agent-name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              className="font-mono text-xs"
-            />
-          </div>
-          <div>
-            <Label htmlFor="new-agent-content" className="mb-2 block text-xs text-muted-foreground">
-              初始内容
-            </Label>
-            <Textarea
-              id="new-agent-content"
-              value={content}
-              onChange={(event) => setContent(event.target.value)}
-              className="min-h-[260px] font-mono text-xs"
-            />
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            取消
-          </Button>
-          <Button disabled={!name.endsWith(".md")} onClick={() => onCreate(name, content)}>
-            创建
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function BackupSheet({
-  name,
-  override,
-  locked,
-  onClose,
-  onRestored,
-}: {
-  name: string;
-  override: boolean;
-  locked: boolean;
-  onClose: () => void;
-  onRestored: () => void;
-}) {
-  const backups = useApiQuery<{ backups: PromptBackup[] }>(
-    `/prompts/${encodeURIComponent(name)}/backups`,
-  );
-  const [preview, setPreview] = useState<{ backup: string; content: string } | null>(null);
-
-  const loadPreview = async (backup: string) => {
-    try {
-      const result = await api.get<{ content: string }>(
-        `/prompts/${encodeURIComponent(name)}/backups/${encodeURIComponent(backup)}`,
-      );
-      setPreview({ backup, content: result.content });
-    } catch (caught) {
-      toast.error(errorMessage(caught));
-    }
-  };
-
-  const restore = async (backup: string) => {
-    try {
-      const result = await api.post<PromptFile & { reload?: OpenCodeReloadResult }>(
-        `/prompts/${encodeURIComponent(name)}/restore`,
-        { backup, override },
-      );
-      if (result.reload?.deferred === true) {
-        toast.info("已恢复到该备份；OpenCode 重载已排队");
-      } else if (result.reload !== undefined && !result.reload.ok) {
-        toast.warning(`已恢复备份，但 OpenCode 重载失败：${result.reload.error ?? "未知错误"}`);
-      } else {
-        toast.success("已恢复到该备份");
-      }
-      onRestored();
-    } catch (caught) {
-      toast.error(errorMessage(caught));
-    }
-  };
-
-  return (
-    <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full p-0 sm:max-w-2xl">
-        <SheetHeader className="border-b border-border/60 px-6 pt-5 pb-4">
-          <SheetTitle>版本历史</SheetTitle>
-          <SheetDescription>{name} · 每次保存前自动创建备份</SheetDescription>
-        </SheetHeader>
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
-          {locked && (
-            <Alert>
-              <ShieldCheck />
-              <AlertTitle>先开启高级覆盖</AlertTitle>
-              <AlertDescription>
-                插件托管的 Agent 默认只读；恢复历史版本也需要高级覆盖。
-              </AlertDescription>
-            </Alert>
-          )}
-          <StaleQueryBanner query={backups} label="版本列表可能已过期" />
-          {backups.loading && backups.data === null && <LoadingState rows={3} />}
-          {backups.error !== null && backups.data === null && (
-            <ErrorState message={backups.error} />
-          )}
-          {backups.data?.backups.length === 0 && (
-            <EmptyState
-              compact
-              title="还没有备份"
-              description="第一次保存后会出现版本记录。"
-              icon={<FileClock />}
-            />
-          )}
-          {backups.data !== null && backups.data.backups.length > 0 && (
-            <ScrollArea className="h-[calc(100vh-12rem)] pr-3">
-              <div className="space-y-2">
-                {backups.data.backups.map((backup) => (
-                  <div
-                    key={backup.name}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-card/40 p-3"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-mono text-xs">{backup.name}</p>
-                      <p className="mt-1 text-[11px] text-muted-foreground">
-                        {formatDate(backup.updatedAt)} · {backup.size} bytes
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 gap-1.5">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => void loadPreview(backup.name)}
-                      >
-                        预览
-                      </Button>
-                      <Button size="sm" disabled={locked} onClick={() => void restore(backup.name)}>
-                        恢复
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </ScrollArea>
-          )}
-        </div>
-        {preview !== null && (
-          <Dialog open onOpenChange={(open) => !open && setPreview(null)}>
-            <DialogContent className="sm:max-w-3xl">
-              <DialogHeader>
-                <DialogTitle className="font-mono text-base">{preview.backup}</DialogTitle>
-                <DialogDescription>只读预览</DialogDescription>
-              </DialogHeader>
-              <pre className="max-h-[60vh] overflow-auto rounded-xl border border-border bg-muted/30 p-3 font-mono text-xs leading-5 whitespace-pre-wrap">
-                {preview.content}
-              </pre>
-              <DialogFooter>
-                <Button variant="outline" onClick={() => setPreview(null)}>
-                  关闭
-                </Button>
-                <Button disabled={locked} onClick={() => void restore(preview.backup)}>
-                  恢复此版本
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-        )}
-      </SheetContent>
-    </Sheet>
-  );
 }

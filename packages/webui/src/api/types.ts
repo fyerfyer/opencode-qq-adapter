@@ -201,9 +201,21 @@ export interface ProjectRecord {
   path: string;
   description?: string;
   agent: string | null;
-  model: string | null;
   hidden: boolean;
   managed_by?: string;
+}
+
+export interface AgentSummaryRecord {
+  id: string;
+  name: string;
+  description: string | null;
+  mode: string;
+  model: string | null;
+  hidden: boolean;
+}
+
+export interface AgentsResponse {
+  agents: AgentSummaryRecord[];
 }
 
 export interface AccessSnapshot {
@@ -321,6 +333,7 @@ export interface MetaInfo {
   version: string;
   configPath: string | null;
   promptRoot: string;
+  openCodeConfigDir: string;
   admin: {
     allowRemote: boolean;
     sessionHours: number;
@@ -354,6 +367,19 @@ export interface ConnectionsSnapshot {
     tokenConfigured: boolean;
     status: ConnectionStatus;
   };
+}
+
+export interface NapCatLoginSnapshot {
+  configured: boolean;
+  configuredReason: string | null;
+  webuiUrl: string | null;
+  tokenAvailable: boolean;
+  loginOk: boolean | null;
+  connected: boolean;
+  selfId: number | null;
+  qrcodeAvailable: boolean;
+  qrcodeVersion: string | null;
+  qrcodeUpdatedAt: number | null;
 }
 
 export interface ConnectionSaveResult extends ConnectionsSnapshot {

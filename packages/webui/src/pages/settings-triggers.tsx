@@ -29,8 +29,8 @@ import {
   type TriggersDraft,
 } from "./settings-triggers-model";
 
-export function TriggersSettings() {
-  const query = useApiQuery<TriggerSnapshot>("/triggers");
+export function TriggersSettings({ active }: { active: boolean }) {
+  const query = useApiQuery<TriggerSnapshot>("/triggers", { enabled: active });
   const invalidate = useApiInvalidate();
   const [form, setForm] = useState<{ draft: TriggersDraft; base: TriggerSnapshot } | null>(null);
   const [errors, setErrors] = useState<TriggerErrors>({});

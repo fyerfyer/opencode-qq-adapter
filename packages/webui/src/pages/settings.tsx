@@ -1,5 +1,5 @@
 import { CheckCircle2, KeyRound, LoaderCircle, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { api, errorMessage, setCsrfToken } from "@/api/client";
@@ -30,6 +30,21 @@ export function SettingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = parseTab(searchParams.get("tab"));
   const meta = useApiQuery<MetaInfo>("/meta");
+  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<SettingsTab>>(
+    () => new Set([activeTab]),
+  );
+
+  useEffect(() => {
+    setVisitedTabs((current) => {
+      if (current.has(activeTab)) return current;
+      const next = new Set(current);
+      next.add(activeTab);
+      return next;
+    });
+  }, [activeTab]);
+
+  const mountedTabs = new Set(visitedTabs);
+  mountedTabs.add(activeTab);
 
   const setTab = (value: string) => {
     setSearchParams(
@@ -66,27 +81,39 @@ export function SettingsPage() {
           <TabsTrigger value="runtime">运行时</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="config" forceMount className="mt-4 data-[state=inactive]:hidden">
-          <ConfigSettings onOpenTab={(tab) => setTab(tab)} />
-        </TabsContent>
-        <TabsContent value="triggers" forceMount className="mt-4 data-[state=inactive]:hidden">
-          <TriggersSettings />
-        </TabsContent>
-        <TabsContent value="connections" forceMount className="mt-4 data-[state=inactive]:hidden">
-          <ConnectionsSettings />
-        </TabsContent>
-        <TabsContent value="opencode" forceMount className="mt-4 data-[state=inactive]:hidden">
-          <OpenCodeResourcesSettings />
-        </TabsContent>
-        <TabsContent value="security" forceMount className="mt-4 data-[state=inactive]:hidden">
-          <div className="grid gap-4 lg:grid-cols-2">
-            <ChangePasswordCard />
-            <SecurityModelCard />
-          </div>
-        </TabsContent>
-        <TabsContent value="runtime" forceMount className="mt-4 data-[state=inactive]:hidden">
-          <RuntimeCard meta={meta} />
-        </TabsContent>
+        {mountedTabs.has("config") && (
+          <TabsContent value="config" forceMount className="mt-4 data-[state=inactive]:hidden">
+            <ConfigSettings active={activeTab === "config"} onOpenTab={(tab) => setTab(tab)} />
+          </TabsContent>
+        )}
+        {mountedTabs.has("triggers") && (
+          <TabsContent value="triggers" forceMount className="mt-4 data-[state=inactive]:hidden">
+            <TriggersSettings active={activeTab === "triggers"} />
+          </TabsContent>
+        )}
+        {mountedTabs.has("connections") && (
+          <TabsContent value="connections" forceMount className="mt-4 data-[state=inactive]:hidden">
+            <ConnectionsSettings active={activeTab === "connections"} />
+          </TabsContent>
+        )}
+        {mountedTabs.has("opencode") && (
+          <TabsContent value="opencode" forceMount className="mt-4 data-[state=inactive]:hidden">
+            <OpenCodeResourcesSettings active={activeTab === "opencode"} />
+          </TabsContent>
+        )}
+        {mountedTabs.has("security") && (
+          <TabsContent value="security" forceMount className="mt-4 data-[state=inactive]:hidden">
+            <div className="grid gap-4 lg:grid-cols-2">
+              <ChangePasswordCard />
+              <SecurityModelCard />
+            </div>
+          </TabsContent>
+        )}
+        {mountedTabs.has("runtime") && (
+          <TabsContent value="runtime" forceMount className="mt-4 data-[state=inactive]:hidden">
+            <RuntimeCard meta={meta} />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );
@@ -221,6 +248,7 @@ function RuntimeCard({ meta }: { meta: ReturnType<typeof useApiQuery<MetaInfo>> 
             <dl className="grid gap-3 sm:grid-cols-2">
               <Info label="版本" value={meta.data.version} />
               <Info label="配置文件" value={meta.data.configPath ?? "未关联"} mono />
+              <Info label="OpenCode 配置目录" value={meta.data.openCodeConfigDir} mono />
               <Info label="Agents 目录" value={meta.data.promptRoot} mono />
               <Info label="默认项目" value={meta.data.defaultProject ?? "未设置"} />
               <Info label="管理员会话" value={`${meta.data.admin.sessionHours} 小时`} />

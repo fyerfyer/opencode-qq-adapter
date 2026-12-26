@@ -12,26 +12,19 @@ const tones: Record<StatusTone, string> = {
 
 export function StatusDot({
   tone = "muted",
-  pulse = false,
   className,
 }: {
   tone?: StatusTone;
-  pulse?: boolean;
   className?: string;
 }) {
   return (
-    <span className={cn("relative flex size-2.5 shrink-0", className)} aria-hidden="true">
-      {pulse && (
-        <span
-          className={cn(
-            "absolute inline-flex h-full w-full animate-ping rounded-full opacity-60",
-            tones[tone],
-          )}
-        />
+    <span
+      className={cn(
+        "relative inline-flex size-2.5 shrink-0 rounded-full shadow-[0_0_12px]",
+        tones[tone],
+        className,
       )}
-      <span
-        className={cn("relative inline-flex size-2.5 rounded-full shadow-[0_0_12px]", tones[tone])}
-      />
-    </span>
+      aria-hidden="true"
+    />
   );
 }

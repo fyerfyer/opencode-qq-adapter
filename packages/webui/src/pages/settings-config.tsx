@@ -20,11 +20,13 @@ interface EditorState {
 }
 
 export function ConfigSettings({
+  active,
   onOpenTab,
 }: {
+  active: boolean;
   onOpenTab: (tab: "connections" | "opencode" | "triggers") => void;
 }) {
-  const query = useApiQuery<ConfigSnapshot>("/config");
+  const query = useApiQuery<ConfigSnapshot>("/config", { enabled: active });
   const invalidate = useApiInvalidate();
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [result, setResult] = useState<ConfigSaveResult | null>(null);
@@ -84,6 +86,7 @@ export function ConfigSettings({
   }, [query.data, editor, saving, invalidate]);
 
   useEffect(() => {
+    if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
         if (!dirty) return;
@@ -93,7 +96,7 @@ export function ConfigSettings({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [dirty, saveConfig]);
+  }, [active, dirty, saveConfig]);
 
   const reload = async () => {
     setReloading(true);
@@ -167,7 +170,7 @@ export function ConfigSettings({
 
       {query.data !== null && editor !== null && (
         <Card density="compact">
-          <CardHeader className="sticky top-0 z-20 flex flex-row flex-wrap items-start justify-between gap-2 rounded-t-[20px] border-b border-border/60 bg-card/90 backdrop-blur-xl">
+          <CardHeader className="sticky top-0 z-20 flex flex-row flex-wrap items-start justify-between gap-2 rounded-t-[20px] border-b border-border/60 bg-card/95">
             <div className="min-w-0 space-y-1">
               <CardTitle className="flex flex-wrap items-center gap-2">
                 YAML 配置

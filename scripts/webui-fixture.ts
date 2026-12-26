@@ -25,6 +25,9 @@ const configPath = join(root, "config.yaml");
 const promptRoot = join(root, "prompts");
 const openCodeConfigDir = join(root, "opencode");
 const skillDir = join(openCodeConfigDir, "skills", "demo");
+const napcatDir = join(root, "napcat");
+const napcatConfigDir = join(napcatDir, "config");
+const napcatCacheDir = join(napcatDir, "cache");
 const password = process.env.WEBUI_FIXTURE_PASSWORD ?? "webui-test-password";
 const roleplayPath = resolve("packages/roleplay");
 const uiFixturePath = resolve("tests/fixtures/plugins/ui");
@@ -41,6 +44,14 @@ await mkdir(projectPath, { recursive: true });
 await mkdir(personasDir, { recursive: true });
 await mkdir(promptRoot, { recursive: true });
 await mkdir(skillDir, { recursive: true });
+await mkdir(napcatConfigDir, { recursive: true });
+await mkdir(napcatCacheDir, { recursive: true });
+await writeFile(
+  join(napcatConfigDir, "webui.json"),
+  `${JSON.stringify({ host: "127.0.0.1", port: 6099, token: "fixture-napcat-token" }, null, 2)}\n`,
+  "utf8",
+);
+await copyFile(resolve("tests/fixtures/red.png"), join(napcatCacheDir, "qrcode.png"));
 await writeFile(
   join(openCodeConfigDir, "opencode.json"),
   `${JSON.stringify(
@@ -123,10 +134,12 @@ bindings.set({
 bindings.close();
 
 const configSource = stringify({
-  version: 2,
+  version: 3,
   server: { host: "127.0.0.1", port: 0 },
   onebot: { url: "ws://127.0.0.1:1", access_token: "fixture" },
+  napcat: { data_dir: napcatDir, webui_url: "http://127.0.0.1:6099" },
   opencode: {
+    config_dir: openCodeConfigDir,
     service: { mode: "off", base_url: "http://127.0.0.1:1" },
     default_agent: null,
   },
@@ -236,21 +249,29 @@ store.conversations.upsert({
   sessionId: null,
   actorQq: 20000,
   agent: null,
-  model: null,
   createdAt: Date.now(),
   lastActiveAt: Date.now(),
 });
 const onebot = new FakeOneBot();
+const agent = new FakeAgent();
+agent.models.push({
+  id: "opencode-go/deepseek-v4.1-flash",
+  providerID: "opencode-go",
+  modelID: "deepseek-v4.1-flash",
+  name: "DeepSeek V4.1 Flash",
+  enabled: true,
+  variants: [],
+  capabilities: { tools: true, input: ["text"], output: ["text"] },
+});
 const logger = buildLogger(config, { env: { NODE_ENV: "test", LOG_LEVEL: "warn" } });
 const app = new App(config, {
   logger,
   store,
-  agent: new FakeAgent(),
+  agent,
   onebot,
   configPath,
   adminPassword: password,
   promptRoot,
-  openCodeConfigDir,
 });
 await app.start();
 const url = `http://127.0.0.1:${app.httpPort}/admin`;

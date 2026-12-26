@@ -247,7 +247,7 @@ export function AuditPage() {
               />
             ) : (
               <Table containerClassName="max-h-[calc(100vh-23rem)] overflow-auto">
-                <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xl">
+                <TableHeader className="sticky top-0 z-10 bg-card/95">
                   <TableRow>
                     <TableHead className="w-36">时间</TableHead>
                     <TableHead>动作</TableHead>
