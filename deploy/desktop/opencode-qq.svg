@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="OpenCode QQ">
+  <defs>
+    <linearGradient id="opencode-qq-gradient" x1="72" y1="56" x2="440" y2="456" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7c5cfc"/>
+      <stop offset="1" stop-color="#ec4899"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="120" fill="url(#opencode-qq-gradient)"/>
+  <path d="M128 152h256a36 36 0 0 1 36 36v144a36 36 0 0 1-36 36H248l-72 64v-64h-48a36 36 0 0 1-36-36V188a36 36 0 0 1 36-36Z" fill="#fff" fill-opacity=".96"/>
+  <path d="M208 234l-36 28 36 28M304 234l36 28-36 28M272 220l-32 84" fill="none" stroke="#7c5cfc" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

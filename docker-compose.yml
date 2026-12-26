@@ -15,6 +15,7 @@ services:
     volumes:
       # Persist the QQ login session; deleting this directory forces a QR scan.
       - ./data/napcat/config:/app/napcat/config
+      - ./data/napcat/cache:/app/napcat/cache
       - ./data/napcat/qq:/app/.config/QQ
       - ./data/napcat/plugins:/app/napcat/plugins
     environment:

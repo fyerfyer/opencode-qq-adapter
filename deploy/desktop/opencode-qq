@@ -1,0 +1,499 @@
+#!/usr/bin/env bash
+# OpenCode QQ 用户级桌面控制：bridge 服务、Chrome 独立窗口、诊断与安装。
+set -euo pipefail
+
+SELF=$(readlink -f "${BASH_SOURCE[0]}")
+ROOT=$(cd "$(dirname "$SELF")/../.." && pwd)
+SERVICE="opencode-qq.service"
+PORT="${OPENCODE_QQ_PORT:-8787}"
+BASE_URL="http://127.0.0.1:${PORT}"
+HEALTH_URL="${BASE_URL}/health"
+ADMIN_URL="${BASE_URL}/admin"
+CONFIG_PATH="${OPENCODE_QQ_CONFIG:-$ROOT/config/config.yaml}"
+VAR_DIR="$ROOT/var"
+LOG_DIR="$VAR_DIR/logs"
+LOG_FILE="$LOG_DIR/bridge.log"
+PID_FILE="$VAR_DIR/bridge.pid"
+PROFILE_DIR="$VAR_DIR/chrome-app"
+APP_CLASS="opencode-qq"
+
+usage() {
+  cat <<'EOF'
+用法: opencode-qq <命令>
+
+  open                 启动 bridge（如未运行）并打开/聚焦 Chrome 独立窗口
+  start                启动 bridge（优先 systemd user unit，否则后台进程）
+  stop                 停止 bridge
+  restart              重启 bridge
+  status               服务/进程状态 + /health
+  logs [-f] [-n N]     查看日志（优先 journalctl，否则 var/logs/bridge.log）
+  doctor               检查 Node、构建产物、配置、/health、Chrome 与 NapCat 容器
+  rebuild              pnpm install --frozen-lockfile && pnpm build 并重启
+  install              安装/更新桌面入口、图标、CLI 与 bridge systemd unit
+  uninstall            卸载用户级集成（保留 config/ 与 var/）
+  help                 显示本帮助
+EOF
+}
+
+find_node() {
+  if [[ -n "${OPENCODE_QQ_NODE:-}" && -x "${OPENCODE_QQ_NODE}" ]]; then
+    printf '%s\n' "${OPENCODE_QQ_NODE}"
+    return 0
+  fi
+  if command -v node >/dev/null 2>&1; then
+    command -v node
+    return 0
+  fi
+  local candidate
+  for candidate in "$HOME/.nvm/versions/node"/*/bin/node /usr/local/bin/node /usr/bin/node; do
+    if [[ -x "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+unit_installed() {
+  command -v systemctl >/dev/null 2>&1 || return 1
+  systemctl --user cat "$SERVICE" >/dev/null 2>&1
+}
+
+health_ok() {
+  curl -fsS --max-time 2 "$HEALTH_URL" >/dev/null 2>&1
+}
+
+wait_health() {
+  local i
+  for i in $(seq 1 30); do
+    if health_ok; then return 0; fi
+    sleep 0.5
+  done
+  return 1
+}
+
+read_pid() {
+  [[ -f "$PID_FILE" ]] || return 1
+  local pid
+  pid=$(tr -d '[:space:]' < "$PID_FILE" 2>/dev/null || true)
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$pid"
+}
+
+pid_alive() {
+  local pid
+  pid=$(read_pid) || return 1
+  kill -0 "$pid" 2>/dev/null
+}
+
+start_background() {
+  local node
+  if ! node=$(find_node); then
+    echo "未找到 node（需要 Node >= 22.11）" >&2
+    return 1
+  fi
+  if [[ ! -f "$ROOT/dist/main.js" ]]; then
+    echo "缺少构建产物：$ROOT/dist/main.js（先执行 pnpm build）" >&2
+    return 1
+  fi
+  if [[ ! -f "$CONFIG_PATH" ]]; then
+    echo "配置文件不存在：$CONFIG_PATH" >&2
+    return 1
+  fi
+  mkdir -p "$LOG_DIR"
+  echo "启动 bridge（后台进程）..."
+  nohup "$node" "$ROOT/dist/main.js" start --config "$CONFIG_PATH" >> "$LOG_FILE" 2>&1 &
+  local pid=$!
+  echo "$pid" > "$PID_FILE"
+  if ! wait_health; then
+    echo "bridge 未在 15s 内就绪；最近日志：" >&2
+    tail -n 30 "$LOG_FILE" >&2 || true
+    return 1
+  fi
+}
+
+start_bridge() {
+  if unit_installed; then
+    if ! systemctl --user is-active --quiet "$SERVICE"; then
+      echo "启动 $SERVICE ..."
+      systemctl --user start "$SERVICE"
+    fi
+    if ! wait_health; then
+      echo "服务未在 15s 内就绪；查看日志: journalctl --user -u $SERVICE -n 100" >&2
+      return 1
+    fi
+    return 0
+  fi
+  if health_ok; then
+    echo "bridge 已在运行：$HEALTH_URL"
+    return 0
+  fi
+  start_background
+}
+
+stop_background() {
+  local pid
+  if ! pid=$(read_pid); then
+    rm -f "$PID_FILE"
+    return 0
+  fi
+  if kill -0 "$pid" 2>/dev/null; then
+    echo "停止 bridge 进程 $pid ..."
+    kill "$pid" 2>/dev/null || true
+    local i
+    for i in $(seq 1 20); do
+      if ! kill -0 "$pid" 2>/dev/null; then break; fi
+      sleep 0.5
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+      echo "进程 $pid 未在 10s 内退出；强制结束" >&2
+      kill -9 "$pid" 2>/dev/null || true
+    fi
+  fi
+  rm -f "$PID_FILE"
+  return 0
+}
+
+stop_bridge() {
+  if unit_installed; then
+    if systemctl --user is-active --quiet "$SERVICE"; then
+      echo "停止 $SERVICE ..."
+      systemctl --user stop "$SERVICE"
+    else
+      echo "$SERVICE 未运行"
+    fi
+    stop_background
+    return 0
+  fi
+  if pid_alive; then
+    stop_background
+  else
+    rm -f "$PID_FILE"
+    echo "bridge 未运行（无 systemd unit 或 PID 文件）"
+  fi
+}
+
+restart_bridge() {
+  if unit_installed; then
+    echo "重启 $SERVICE ..."
+    systemctl --user restart "$SERVICE"
+    if ! wait_health; then
+      echo "服务未在 15s 内就绪；查看日志: journalctl --user -u $SERVICE -n 100" >&2
+      return 1
+    fi
+    return 0
+  fi
+  stop_background
+  start_bridge
+}
+
+find_chrome() {
+  local candidate
+  for candidate in google-chrome google-chrome-stable chromium chromium-browser microsoft-edge; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      command -v "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+focus_existing_window() {
+  command -v wmctrl >/dev/null 2>&1 || return 1
+  local win
+  win=$(wmctrl -x -l 2>/dev/null | awk -v c="$APP_CLASS" '
+    {
+      cls = tolower($3)
+      line = tolower($0)
+      if (cls ~ ("(^|\\.)" tolower(c) "$") || cls ~ /chrome-127\.0\.0\.1__-default/ || line ~ /opencode qq/) {
+        print $1
+        exit
+      }
+    }')
+  if [[ -n "$win" ]]; then
+    wmctrl -i -a "$win" >/dev/null 2>&1 || true
+    return 0
+  fi
+  return 1
+}
+
+open_app() {
+  start_bridge
+  if focus_existing_window; then
+    echo "已聚焦 OpenCode QQ 窗口"
+    return 0
+  fi
+  local chrome
+  if ! chrome=$(find_chrome); then
+    echo "未找到 Chrome/Chromium，使用默认浏览器打开 $ADMIN_URL"
+    xdg-open "$ADMIN_URL" >/dev/null 2>&1 &
+    return 0
+  fi
+  mkdir -p "$PROFILE_DIR"
+  echo "打开 Chrome 独立窗口：$ADMIN_URL"
+  if command -v setsid >/dev/null 2>&1; then
+    nohup setsid "$chrome" \
+      --user-data-dir="$PROFILE_DIR" \
+      --app="$ADMIN_URL" \
+      --class="$APP_CLASS" \
+      --window-size=1400,900 \
+      --no-first-run \
+      --no-default-browser-check \
+      --password-store=basic \
+      --disable-session-crashed-bubble \
+      >/dev/null 2>&1 &
+  else
+    nohup "$chrome" \
+      --user-data-dir="$PROFILE_DIR" \
+      --app="$ADMIN_URL" \
+      --class="$APP_CLASS" \
+      --window-size=1400,900 \
+      --no-first-run \
+      --no-default-browser-check \
+      --password-store=basic \
+      --disable-session-crashed-bubble \
+      >/dev/null 2>&1 &
+  fi
+}
+
+cmd_status() {
+  echo "Bridge: $BASE_URL"
+  echo "Config: $CONFIG_PATH"
+  if unit_installed; then
+    systemctl --user status --no-pager "$SERVICE" || true
+  elif pid_alive; then
+    echo "后台进程: PID $(read_pid)"
+  else
+    echo "后台进程: 未运行（无 systemd unit）"
+  fi
+  echo
+  if health_ok; then
+    curl -fsS --max-time 3 "$HEALTH_URL" | python3 -m json.tool 2>/dev/null || curl -fsS --max-time 3 "$HEALTH_URL"
+    echo
+  else
+    echo "bridge 未响应 $HEALTH_URL"
+    return 1
+  fi
+}
+
+cmd_logs() {
+  local follow=0
+  local lines=100
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -f|--follow)
+        follow=1
+        shift
+        ;;
+      -n|--lines)
+        if [[ -z "${2:-}" ]]; then
+          echo "-n 需要行数" >&2
+          return 1
+        fi
+        lines="$2"
+        shift 2
+        ;;
+      *)
+        echo "未知 logs 参数: $1" >&2
+        return 1
+        ;;
+    esac
+  done
+  if unit_installed; then
+    if [[ "$follow" -eq 1 ]]; then
+      journalctl --user -u "$SERVICE" -n "$lines" --follow
+    else
+      journalctl --user -u "$SERVICE" -n "$lines" --no-pager
+    fi
+    return 0
+  fi
+  if [[ ! -f "$LOG_FILE" ]]; then
+    echo "日志文件不存在：$LOG_FILE" >&2
+    return 1
+  fi
+  if [[ "$follow" -eq 1 ]]; then
+    tail -n "$lines" -f "$LOG_FILE"
+  else
+    tail -n "$lines" "$LOG_FILE"
+  fi
+}
+
+cmd_doctor() {
+  local fail=0
+  section() { printf '\n%s\n' "$*"; }
+  ok() { printf '  ok    %s\n' "$*"; }
+  warn() { printf '  warn  %s\n' "$*"; }
+  bad() {
+    printf '  FAIL  %s\n' "$*"
+    fail=$((fail + 1))
+  }
+
+  section "运行时"
+  local node=""
+  if node=$(find_node); then
+    if "$node" -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 11) ? 0 : 1)' 2>/dev/null; then
+      ok "node $("$node" -v) ($node)"
+    else
+      bad "node $("$node" -v)（需要 >= 22.11）"
+    fi
+  else
+    bad "未找到 node（需要 Node >= 22.11）"
+  fi
+  if command -v pnpm >/dev/null 2>&1; then
+    ok "pnpm $(pnpm -v)"
+  else
+    warn "未找到 pnpm（仅 rebuild 需要）"
+  fi
+
+  section "构建与配置"
+  if [[ -f "$ROOT/dist/main.js" ]]; then ok "dist/main.js"; else bad "缺少 dist/main.js（先 pnpm build）"; fi
+  if [[ -f "$ROOT/dist/webui/index.html" ]]; then ok "dist/webui/index.html"; else bad "缺少 dist/webui/index.html（先 pnpm build）"; fi
+  if [[ -f "$CONFIG_PATH" ]]; then ok "config: $CONFIG_PATH"; else bad "缺少配置文件：$CONFIG_PATH"; fi
+  if [[ -f "$(dirname "$CONFIG_PATH")/.env" ]]; then ok ".env"; else warn "未找到 $(dirname "$CONFIG_PATH")/.env"; fi
+  if [[ -d "$VAR_DIR" && -w "$VAR_DIR" ]] || [[ ! -e "$VAR_DIR" && -w "$ROOT" ]]; then
+    ok "数据目录 $VAR_DIR"
+  else
+    bad "数据目录不可写：$VAR_DIR"
+  fi
+
+  section "systemd --user"
+  if unit_installed; then
+    ok "已安装 $SERVICE"
+    if systemctl --user is-active --quiet "$SERVICE"; then ok "服务 active"; else warn "服务未运行（systemctl --user start $SERVICE）"; fi
+    if systemctl --user is-enabled --quiet "$SERVICE"; then ok "已 enable"; else warn "未 enable"; fi
+  else
+    warn "未安装 $SERVICE（open 将回退后台进程；执行 opencode-qq install）"
+  fi
+
+  section "bridge /health"
+  if health_ok; then
+    ok "健康检查 $HEALTH_URL"
+    local body
+    body=$(curl -fsS --max-time 3 "$HEALTH_URL" 2>/dev/null || true)
+    if [[ -n "$body" ]] && command -v python3 >/dev/null 2>&1; then
+      local summary
+      summary=$(printf '%s' "$body" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+ob = d.get("onebot") or {}
+oc = d.get("opencode") or {}
+values = [
+    d.get("status", "?"),
+    "true" if ob.get("connected") else "false",
+    "true" if ob.get("loginOk") else "false",
+    "" if ob.get("selfId") is None else str(ob.get("selfId")),
+    "true" if oc.get("healthy") else "false",
+    oc.get("error") or oc.get("url") or "",
+]
+print("|".join(values))
+' 2>/dev/null || true)
+      if [[ -n "$summary" ]]; then
+        local status connected login_ok self_id oc_healthy oc_detail
+        IFS='|' read -r status connected login_ok self_id oc_healthy oc_detail <<< "$summary"
+        ok "health.status=$status"
+        if [[ "$connected" == "true" ]]; then
+          if [[ "$login_ok" == "true" ]]; then
+            ok "OneBot 已连接，QQ 已登录${self_id:+ ($self_id)}"
+          else
+            warn "OneBot 已连接，QQ 未登录或需要扫码${self_id:+ (上次 $self_id)}"
+          fi
+        else
+          warn "OneBot 未连接（NapCat 容器由外部管理）"
+        fi
+        if [[ "$oc_healthy" == "true" ]]; then
+          ok "OpenCode 可用${oc_detail:+ ($oc_detail)}"
+        else
+          warn "OpenCode 不可用${oc_detail:+: $oc_detail}"
+        fi
+      fi
+    fi
+  else
+    bad "bridge 未响应 $HEALTH_URL（先 opencode-qq start 或 open）"
+    if pid_alive; then bad "后台 PID $(read_pid) 存活但健康检查失败；查看 opencode-qq logs"; fi
+  fi
+
+  section "桌面 / Chrome"
+  local chrome=""
+  if chrome=$(find_chrome); then ok "Chrome: $chrome"; else warn "未找到 Chrome/Chromium（open 将回退 xdg-open）"; fi
+  if command -v wmctrl >/dev/null 2>&1; then ok "wmctrl（窗口聚焦）"; else warn "未找到 wmctrl（只能新开窗口）"; fi
+  if [[ -n "${DISPLAY:-}" ]]; then ok "DISPLAY=$DISPLAY"; else warn "当前 shell 没有 DISPLAY"; fi
+  if [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then ok "D-Bus session 已设置"; else warn "当前 shell 没有 DBUS_SESSION_BUS_ADDRESS"; fi
+
+  section "NapCat 容器（外部管理，只检查）"
+  if command -v docker >/dev/null 2>&1; then
+    if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'opencode-qq-napcat'; then
+      ok "容器 opencode-qq-napcat 正在运行"
+    else
+      warn "容器 opencode-qq-napcat 未运行（按需 docker compose up -d；不会自动启动）"
+    fi
+  else
+    warn "未找到 docker（NapCat 容器由外部管理）"
+  fi
+
+  section "结果"
+  if [[ "$fail" -eq 0 ]]; then
+    echo "  doctor 通过"
+  else
+    echo "  $fail 项失败"
+    return 1
+  fi
+}
+
+cmd_rebuild() {
+  if [[ ! -f "$ROOT/pnpm-lock.yaml" ]]; then
+    echo "rebuild 仅支持源码 checkout（缺少 pnpm-lock.yaml）" >&2
+    return 1
+  fi
+  if ! command -v pnpm >/dev/null 2>&1; then
+    echo "未找到 pnpm" >&2
+    return 1
+  fi
+  (cd "$ROOT" && pnpm install --frozen-lockfile && pnpm build)
+  if unit_installed; then
+    echo "重启 $SERVICE ..."
+    systemctl --user restart "$SERVICE"
+    if ! wait_health; then
+      echo "服务未在 15s 内就绪；查看日志: journalctl --user -u $SERVICE -n 100" >&2
+      return 1
+    fi
+  elif pid_alive; then
+    stop_background
+    start_background
+  else
+    echo "构建完成；bridge 未运行，可用 opencode-qq start 启动"
+  fi
+  echo "构建完成"
+}
+
+cmd_install() {
+  exec bash "$ROOT/deploy/desktop/install.sh" "$@"
+}
+
+cmd_uninstall() {
+  exec bash "$ROOT/deploy/desktop/install.sh" --uninstall "$@"
+}
+
+if [[ $# -gt 0 ]]; then
+  command="$1"
+  shift
+  case "$command" in
+    open) open_app ;;
+    start) start_bridge ;;
+    stop) stop_bridge ;;
+    restart) restart_bridge ;;
+    status) cmd_status ;;
+    logs) cmd_logs "$@" ;;
+    doctor) cmd_doctor ;;
+    rebuild) cmd_rebuild ;;
+    install) cmd_install "$@" ;;
+    uninstall) cmd_uninstall "$@" ;;
+    help|-h|--help) usage ;;
+    *)
+      echo "未知命令: $command" >&2
+      usage >&2
+      exit 1
+      ;;
+  esac
+else
+  usage
+fi
