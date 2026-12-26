@@ -5,7 +5,6 @@ import type { IncomingMessage } from "../domain/message.js";
 import type { PolicyEngine } from "../policy/engine.js";
 import type { AgentDiffFile, AgentPort } from "../ports/agent.js";
 import type { OneBotPort } from "../ports/onebot.js";
-import { resolveEffectiveModel } from "./model.js";
 
 export const HELP_TEXT = [
   "OpenCode QQ Adapter 命令",
@@ -22,10 +21,7 @@ export const HELP_TEXT = [
   "!use 项目名 — 切换项目（别名 !cd）",
   "!diff — 查看当前会话改动摘要",
   "",
-  "模型",
-  "!model — 查看当前模型",
-  "!model list [provider] — 列出可用模型",
-  "!model provider/model — 切换模型",
+  "Agent",
   "!agent — 查看当前 agent",
   "!agent list — 列出可用 agent",
   "!agent ID — 切换 agent",
@@ -72,12 +68,6 @@ export async function formatStatus(
   const health = await deps.agent.health();
   const onebot = deps.onebot.status();
   const active = status.activeRun;
-  const effectiveModel = await resolveEffectiveModel({
-    agent: deps.agent,
-    config: deps.config,
-    conversation,
-    directory: project?.path ?? null,
-  });
 
   const lines = [
     "OpenCode QQ Adapter 状态",
@@ -87,7 +77,6 @@ export async function formatStatus(
     `目录：${project?.path ?? "-"}`,
     `会话：${conversation?.sessionId ?? "未创建"}`,
     `Agent：${conversation?.agent ?? project?.agent ?? deps.config.opencode.default_agent ?? "默认"}`,
-    `模型：${effectiveModel.model ?? "OpenCode 默认"}`,
     `运行：${active === null ? "空闲" : `${active.status} (${active.id})`}`,
     `队列：${status.queued}`,
     `待审批：${deps.approvals.pending(message.chat.chatKey).length}`,

@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
 import { z } from "zod";
 import type { AppConfig } from "../../config/schema.js";
-import type { AdminService } from "../service.js";
+import type { AdminService } from "../admin-service.js";
 import {
   type AdminEnv,
   clearSessionCookie,

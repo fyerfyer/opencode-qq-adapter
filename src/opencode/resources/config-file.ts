@@ -121,9 +121,22 @@ function sha256(value: string): string {
 async function fileExists(path: string): Promise<boolean> {
   try {
     return (await stat(path)).isFile();
-  } catch {
-    return false;
+  } catch (error) {
+    if (isMissing(error)) return false;
+    throw new OpenCodeResourceError(
+      "opencode_config_read_failed",
+      `读取 OpenCode 配置文件失败：${error instanceof Error ? error.message : String(error)}`,
+    );
   }
+}
+
+function isMissing(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "ENOENT"
+  );
 }
 
 async function atomicWrite(path: string, content: string, mode = 0o644): Promise<void> {

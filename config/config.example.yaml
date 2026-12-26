@@ -1,4 +1,4 @@
-version: 2
+version: 3
 
 server:
   host: 127.0.0.1
@@ -24,18 +24,27 @@ onebot:
     attempts: 1000000
     delay_ms: 3000
 
+napcat:
+  # NapCat data directory containing config/webui.json and cache/qrcode.png
+  # (docker compose mounts ./data/napcat/cache to /app/napcat/cache).
+  # Relative paths resolve against this config file; `opencode-qq setup` writes
+  # <data-dir>/napcat when NapCat runs in Docker.
+  data_dir: null
+  # NapCat WebUI base URL; the admin API appends /webui?token=... from webui.json.
+  webui_url: null
+
 opencode:
+  # Dedicated OpenCode profile directory for QQ (agents/skills/MCP/plugins).
+  # Null falls back to OPENCODE_CONFIG_DIR, then ~/.config/opencode.
+  # `opencode-qq setup` defaults to <data-dir>/opencode to keep your coding profile separate.
+  config_dir: null
   service:
-    # external: discover/attach to `opencode serve --service`
-    # ensure:   start it when missing (not a supervisor)
-    # off:      only use base_url
+    # external: discover/attach to an already running OpenCode service (`opencode service start`)
+    # off:      only use base_url (setup generates this with http://127.0.0.1:4098)
     mode: external
     base_url: null
     version: ">=2.0.0 <3.0.0"
-    command: ["opencode", "serve", "--service"]
-    manage_lifecycle: false
   default_agent: null
-  default_model: null
   max_concurrent_runs: 2
   prompt_timeout_ms: 1800000
   permission_timeout_ms: 120000
@@ -94,7 +103,6 @@ chat:
   # Defaults to <storage.database_path directory>/chat.
   # path: ~/.local/share/opencode-qq/chat
   agent: null
-  model: null
 
 # The project selected when a user has several available projects.
 default_project: demo
@@ -123,8 +131,9 @@ projects:
     # Relative paths are resolved against this config file's directory.
     path: ..
     description: OpenCode QQ Adapter demo project
+    # Agent ID for this project; null inherits opencode.default_agent.
+    # The model is configured in the Agent's frontmatter.
     agent: null
-    model: null
   # blog:
   #   path: /home/me/code/blog
   #   description: Personal blog
@@ -197,6 +206,8 @@ admin:
 logging:
   level: info
   audit_retention_days: 90
+  run_retention_days: 90
+  approval_retention_days: 30
   store_prompt_content: false
   redact:
     - NAPCAT_ACCESS_TOKEN

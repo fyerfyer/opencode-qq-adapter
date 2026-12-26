@@ -83,6 +83,7 @@ export function generateNapCatCompose(options: {
         ports: [`127.0.0.1:${options.wsPort}:3001`, `127.0.0.1:${options.webuiPort}:6099`],
         volumes: [
           `${join(options.dataDir, "napcat", "config")}:/app/napcat/config`,
+          `${join(options.dataDir, "napcat", "cache")}:/app/napcat/cache`,
           `${join(options.dataDir, "napcat", "qq")}:/app/.config/QQ`,
         ],
         environment: [
@@ -249,6 +250,7 @@ export async function setupNapCatDocker(options: NapCatDockerOptions): Promise<N
   const oneBotPath = join(configPath, "onebot11.json");
 
   ensureDirectory(configPath);
+  ensureDirectory(join(options.dataDir, "napcat", "cache"));
   ensureDirectory(join(options.dataDir, "napcat", "qq"));
   ensureDirectory(options.configDir);
 

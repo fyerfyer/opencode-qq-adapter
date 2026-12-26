@@ -8,16 +8,14 @@ import { buildLogger } from "../../src/observability/logger.js";
 import { OpenCodeAgent } from "../../src/opencode/agent.js";
 
 const enabled = process.env.OPENCODE_INTEGRATION === "1";
-const model = process.env.OPENCODE_TEST_MODEL ?? "opencode-go/deepseek-v4.1-flash";
 
 describe.skipIf(!enabled)("OpenCode integration", () => {
   it("creates a session, runs a prompt and collects the assistant text", async () => {
     const config = configSchema.parse({
-      version: 2,
+      version: 3,
       onebot: { url: "ws://127.0.0.1:3001", access_token: "unused" },
       opencode: {
         service: { mode: "external", version: ">=2.0.0 <3.0.0" },
-        default_model: model,
       },
       storage: { database_path: ":memory:" },
     });
@@ -31,7 +29,7 @@ describe.skipIf(!enabled)("OpenCode integration", () => {
       expect(health.version).toBeTruthy();
       expect(semver.satisfies(health.version ?? "0.0.0", ">=2.0.0 <3.0.0")).toBe(true);
 
-      const session = await agent.createSession({ directory, title: "integration", model });
+      const session = await agent.createSession({ directory, title: "integration" });
       const receipt = await agent.prompt({
         sessionId: session.id,
         text: "Reply with exactly: pong-from-opencode",

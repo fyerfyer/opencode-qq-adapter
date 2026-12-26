@@ -48,18 +48,162 @@ function approval(overrides: Partial<ApprovalRecord> = {}): ApprovalRecord {
 describe("SqliteStore M2 repositories", () => {
   it("stores conversation actor and finds conversations by session", () => {
     const store = new SqliteStore(":memory:");
+    expect(store.conversations.count()).toBe(0);
     store.conversations.upsert({
       chatKey: "private:20000",
       projectId: "demo",
       sessionId: "ses_1",
       actorQq: 20000,
       agent: null,
-      model: null,
       createdAt: 1,
       lastActiveAt: 2,
     });
+    expect(store.conversations.count()).toBe(1);
     expect(store.conversations.findBySession("ses_1")?.actorQq).toBe(20000);
     expect(store.conversations.get("private:20000")?.actorQq).toBe(20000);
+    store.conversations.setSession("private:20000", null, "review");
+    expect(store.conversations.get("private:20000")).toMatchObject({
+      sessionId: null,
+      agent: "review",
+    });
+    store.close();
+  });
+
+  it("clears queued run payloads when a run finishes", () => {
+    const store = new SqliteStore(":memory:");
+    store.runs.enqueue(
+      {
+        id: "run_payload",
+        chatKey: "private:20000",
+        projectId: "demo",
+        sessionId: null,
+        actorQq: 20000,
+        status: "queued",
+        startedAt: 100,
+        finishedAt: null,
+        stopReason: null,
+        error: null,
+        usageJson: null,
+      },
+      '{"message":{"text":"secret"}}',
+    );
+    expect(store.runs.getPayload("run_payload")).toContain("secret");
+    store.runs.finish("run_payload", { status: "completed", finishedAt: 200 });
+    expect(store.runs.getPayload("run_payload")).toBeNull();
+    expect(store.runs.get("run_payload")).toMatchObject({
+      status: "completed",
+      finishedAt: 200,
+    });
+    store.close();
+  });
+
+  it("prunes only terminal runs older than the cutoff", () => {
+    const store = new SqliteStore(":memory:");
+    const base = {
+      chatKey: "private:20000",
+      projectId: "demo",
+      sessionId: null,
+      actorQq: 20000,
+      startedAt: 10,
+      stopReason: null,
+      error: null,
+      usageJson: null,
+    };
+    store.runs.create({
+      ...base,
+      id: "run_completed_old",
+      status: "completed",
+      finishedAt: 20,
+    });
+    store.runs.create({
+      ...base,
+      id: "run_failed_old",
+      status: "failed",
+      finishedAt: 15,
+    });
+    store.runs.create({
+      ...base,
+      id: "run_interrupted_old",
+      status: "interrupted",
+      finishedAt: null,
+    });
+    store.runs.create({
+      ...base,
+      id: "run_rejected_old",
+      status: "rejected",
+      finishedAt: 10,
+    });
+    store.runs.create({
+      ...base,
+      id: "run_running_old",
+      status: "running",
+      finishedAt: null,
+    });
+    store.runs.create({
+      ...base,
+      id: "run_completed_recent",
+      status: "completed",
+      startedAt: 200,
+      finishedAt: 210,
+    });
+
+    expect(store.runs.prune(100)).toBe(4);
+    expect(store.runs.get("run_completed_old")).toBeNull();
+    expect(store.runs.get("run_failed_old")).toBeNull();
+    expect(store.runs.get("run_interrupted_old")).toBeNull();
+    expect(store.runs.get("run_rejected_old")).toBeNull();
+    expect(store.runs.get("run_running_old")?.status).toBe("running");
+    expect(store.runs.get("run_completed_recent")?.status).toBe("completed");
+    store.close();
+  });
+
+  it("prunes only non-pending approvals older than the cutoff", () => {
+    const store = new SqliteStore(":memory:");
+    store.approvals.create(
+      approval({ id: "appr_pending_old", shortId: "PEND0001", permissionId: "per_1" }),
+    );
+    store.approvals.create(
+      approval({
+        id: "appr_approved_old",
+        shortId: "APPR0001",
+        permissionId: "per_2",
+        status: "approved",
+        requestedAt: 100,
+        repliedAt: 110,
+        repliedBy: 20000,
+        decision: "once",
+      }),
+    );
+    store.approvals.create(
+      approval({
+        id: "appr_rejected_old",
+        shortId: "REJS0001",
+        permissionId: "per_3",
+        status: "rejected",
+        requestedAt: 50,
+        repliedAt: 60,
+        repliedBy: 20000,
+        decision: "reject",
+      }),
+    );
+    store.approvals.create(
+      approval({
+        id: "appr_approved_recent",
+        shortId: "APPR0002",
+        permissionId: "per_4",
+        status: "approved",
+        requestedAt: 2000,
+        repliedAt: 2010,
+        repliedBy: 20000,
+        decision: "once",
+      }),
+    );
+
+    expect(store.approvals.prune(1000)).toBe(2);
+    expect(store.approvals.get("appr_pending_old")?.status).toBe("pending");
+    expect(store.approvals.get("appr_approved_old")).toBeNull();
+    expect(store.approvals.get("appr_rejected_old")).toBeNull();
+    expect(store.approvals.get("appr_approved_recent")?.status).toBe("approved");
     store.close();
   });
 
@@ -131,8 +275,13 @@ describe("SqliteStore M2 repositories", () => {
   it("fails fast when the database has migrations newer than this build", () => {
     const db = new Database(":memory:");
     applyMigrations(db, MIGRATIONS);
-    db.prepare("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)").run(6, 1);
-    expect(() => applyMigrations(db, MIGRATIONS)).toThrow(/高于当前程序支持的最大版本 5/);
+    db.prepare("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)").run(
+      MIGRATIONS.length + 1,
+      1,
+    );
+    expect(() => applyMigrations(db, MIGRATIONS)).toThrow(
+      new RegExp(`高于当前程序支持的最大版本 ${MIGRATIONS.length}`),
+    );
     db.close();
   });
 
@@ -218,18 +367,23 @@ describe("SqliteStore M2 repositories", () => {
       expect.arrayContaining(["queue_seq", "payload_json", "prompt_receipt_json"]),
     );
     expect(names).not.toContain("workspace_id");
+    const conversationColumns = check.prepare("PRAGMA table_info(conversations)").all() as Array<{
+      name: string;
+    }>;
+    expect(conversationColumns.map((column) => column.name)).not.toContain("model");
     check.close();
   });
 });
 
 describe("store SQL migrations loader", () => {
-  it("loads five SQL migrations with continuous ascending versions", () => {
-    expect(MIGRATIONS.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5]);
+  it("loads six SQL migrations with continuous ascending versions", () => {
+    expect(MIGRATIONS.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6]);
     for (const migration of MIGRATIONS) {
       expect(migration.sql.trim().length).toBeGreaterThan(0);
     }
     expect(MIGRATIONS[0]?.sql).toContain("CREATE TABLE IF NOT EXISTS conversations");
     expect(MIGRATIONS[4]?.sql).toContain("DROP TABLE IF EXISTS workspaces");
+    expect(MIGRATIONS[5]?.sql).toContain("DROP COLUMN model");
   });
 
   it("loads valid migrations from a directory in version order", async () => {

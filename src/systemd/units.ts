@@ -1,41 +1,14 @@
-export const OPENCODE_UNIT = "opencode.service";
+import { dirname } from "node:path";
+
 export const BRIDGE_UNIT = "opencode-qq.service";
 
-export function renderOpencodeUnit(input: {
-  packageRoot: string;
-  opencodePath: string;
-  opencodeArgs: string[];
-  envFile?: string;
-  configDir?: string;
-}): string {
-  const envLines = [
-    ...(input.configDir
-      ? [`Environment=${quoteEnvironment(`OPENCODE_CONFIG_DIR=${input.configDir}`)}`]
-      : []),
-    ...(input.envFile ? [`EnvironmentFile=-${input.envFile}`] : []),
-  ];
-  return [
-    "[Unit]",
-    "Description=OpenCode V2 service for opencode-qq-adapter",
-    "After=network-online.target",
-    "Wants=network-online.target",
-    "",
-    "[Service]",
-    "Type=simple",
-    `WorkingDirectory=${input.packageRoot}`,
-    `ExecStart=${[input.opencodePath, ...input.opencodeArgs].map(quoteUnitArg).join(" ")}`,
-    ...envLines,
-    "Restart=on-failure",
-    "RestartSec=5",
-    "TimeoutStopSec=20",
-    "NoNewPrivileges=true",
-    "PrivateTmp=true",
-    "",
-    "[Install]",
-    "WantedBy=default.target",
-    "",
-  ].join("\n");
-}
+const DEFAULT_PATH_ENTRIES = [
+  "%h/.local/bin",
+  "%h/.opencode/bin",
+  "/usr/local/bin",
+  "/usr/bin",
+  "/bin",
+];
 
 export function renderBridgeUnit(input: {
   packageRoot: string;
@@ -43,17 +16,27 @@ export function renderBridgeUnit(input: {
   entryPath: string;
   configPath: string;
   envFile?: string;
+  configDir?: string;
 }): string {
+  const pathEntries = [...new Set([dirname(input.nodePath), ...DEFAULT_PATH_ENTRIES])].join(":");
+  const envLines = [
+    "Environment=NODE_ENV=production",
+    `Environment=${quoteEnvironment(`PATH=${pathEntries}`)}`,
+    ...(input.configDir
+      ? [`Environment=${quoteEnvironment(`OPENCODE_CONFIG_DIR=${input.configDir}`)}`]
+      : []),
+    ...(input.envFile ? [`EnvironmentFile=-${input.envFile}`] : []),
+  ];
   return [
     "[Unit]",
     "Description=OpenCode QQ Adapter",
-    "After=network-online.target opencode.service",
-    "Wants=network-online.target opencode.service",
+    "After=network-online.target",
+    "Wants=network-online.target",
     "",
     "[Service]",
     "Type=simple",
     `WorkingDirectory=${input.packageRoot}`,
-    ...(input.envFile ? [`EnvironmentFile=-${input.envFile}`] : []),
+    ...envLines,
     `ExecStart=${[input.nodePath, input.entryPath, "start", "--config", input.configPath]
       .map(quoteUnitArg)
       .join(" ")}`,

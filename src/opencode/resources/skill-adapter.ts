@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { Dirent } from "node:fs";
 import {
   chmod,
+  cp,
   mkdir,
   readdir,
   readFile,
@@ -141,8 +142,16 @@ export class OpenCodeSkillAdapter {
     const dir = join(this.#configDir, "skills", id);
     const flat = join(this.#configDir, "skills", `${id}.md`);
     if (await dirExists(dir)) {
-      await rm(dir, { recursive: true, force: true });
-      return { backup: null };
+      const backup = await this.#backupSkillDirectory(id, dir);
+      try {
+        await rm(dir, { recursive: true, force: true });
+      } catch (error) {
+        throw new OpenCodeResourceError(
+          "opencode_resource_write_failed",
+          `删除技能失败：${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      return { backup };
     }
     if (await fileExists(flat)) {
       const backup = backupFile(flat);
@@ -150,6 +159,22 @@ export class OpenCodeSkillAdapter {
       return { backup };
     }
     throw new OpenCodeResourceError("skill_not_found", `技能不存在：${id}`);
+  }
+
+  async #backupSkillDirectory(id: string, source: string): Promise<string> {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const backupRoot = join(this.#configDir, ".backups", "skills");
+    const backup = join(backupRoot, `${id}.bak.${stamp}`);
+    try {
+      await mkdir(backupRoot, { recursive: true, mode: 0o700 });
+      await cp(source, backup, { recursive: true, errorOnExist: true, force: false });
+    } catch (error) {
+      throw new OpenCodeResourceError(
+        "opencode_resource_write_failed",
+        `备份技能目录失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    return backup;
   }
 
   async listInstalled(): Promise<OpenCodeSkillInfo[]> {

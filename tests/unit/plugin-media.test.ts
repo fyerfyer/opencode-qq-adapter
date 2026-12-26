@@ -47,7 +47,6 @@ async function setup() {
     sessionId: "ses_1",
     actorQq: 20000,
     agent: null,
-    model: null,
     createdAt: 1,
     lastActiveAt: 1,
   });

@@ -11,7 +11,7 @@
 # WebUI: after the bridge starts, open /admin → Roleplay to import cards,
 # upload stickers, edit Markdown memory and change these options.
 
-version: 2
+version: 3
 
 # If your config sets security.allowed_roots, include the persona root's parent:
 security:
@@ -23,9 +23,8 @@ projects:
     path: ~/.local/share/opencode-qq/plugins/roleplay/personas
     description: Roleplay personas (internal)
     # Every QQ/roleplay run uses the single core Agent. Its frontmatter model
-    # is the only model selection; keep model: null here.
+    # is the only model selection; leave agent null to inherit the default.
     agent: qq-code
-    model: null
     hidden: true
     managed_by: roleplay
 

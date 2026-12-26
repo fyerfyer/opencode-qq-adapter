@@ -1,8 +1,8 @@
 import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import type { AdminService } from "../admin-service.js";
 import { AdminError } from "../errors.js";
-import type { AdminService } from "../service.js";
 import { type AdminEnv, configHash, readJson, validateId } from "./helpers.js";
 
 export function registerPluginRoutes(api: Hono<AdminEnv>, service: AdminService): void {

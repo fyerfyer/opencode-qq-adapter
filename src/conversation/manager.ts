@@ -387,7 +387,6 @@ export class ConversationManager {
       sessionId: null,
       actorQq: userId,
       agent: null,
-      model: null,
       createdAt: existing?.createdAt ?? now,
       lastActiveAt: now,
     });
@@ -410,14 +409,10 @@ export class ConversationManager {
       );
       if (!deleted.ok) return { ok: false, reason: deleted.reason };
     }
-    // Keep model/agent preferences so `!new` does not silently undo choices.
-    this.#store.conversations.setSession(chatKey, null, conversation.agent, conversation.model);
+    // Keep agent preferences so `!new` does not silently undo choices.
+    this.#store.conversations.setSession(chatKey, null, conversation.agent);
     this.#logger.info({ chatKey }, "Conversation session cleared");
     return { ok: true };
-  }
-
-  async setModel(chatKey: string, model: string): Promise<{ ok: boolean; reason?: string }> {
-    return this.#preferences.setModel(chatKey, model);
   }
 
   async setAgent(chatKey: string, agent: string): Promise<{ ok: boolean; reason?: string }> {

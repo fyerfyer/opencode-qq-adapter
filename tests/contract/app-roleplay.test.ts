@@ -119,8 +119,8 @@ describe("Application + roleplay plugin", () => {
     expect(agent.sessionInputs[0]).toMatchObject({
       directory: personaDir,
       agent: "qq-code",
-      model: null,
     });
+    expect(agent.sessionInputs[0]).not.toHaveProperty("model");
     expect(agent.prompts[0]?.text).toContain("角色扮演引擎");
     expect(agent.prompts[0]?.text).toContain("[检索上下文");
     expect(agent.prompts[0]?.text).toContain("[世界书");

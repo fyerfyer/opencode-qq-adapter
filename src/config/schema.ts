@@ -25,7 +25,6 @@ export const projectSchema = z
     path: z.string().min(1),
     description: z.string().optional(),
     agent: z.string().min(1).nullable().default(null),
-    model: z.string().min(1).nullable().default(null),
     /** Internal projects (for example a plugin target) stay out of user UI. */
     hidden: z.boolean().default(false),
     /** Audit/UI label for projects created by a plugin, e.g. `roleplay`. */
@@ -119,13 +118,11 @@ const onebotSchema = z
 
 const opencodeServiceSchema = z
   .object({
-    mode: z.enum(["external", "ensure", "off"]).default("external"),
+    mode: z.enum(["external", "off"]).default("external"),
     base_url: z.string().url().nullable().default(null),
     username: z.string().default(""),
     password: z.string().default(""),
     version: z.string().min(1).nullable().default(">=2.0.0 <3.0.0"),
-    command: z.array(z.string().min(1)).default(["opencode", "serve", "--service"]),
-    manage_lifecycle: z.boolean().default(false),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -141,9 +138,10 @@ const opencodeServiceSchema = z
 
 const opencodeSchema = z
   .object({
+    /** Dedicated OpenCode profile directory (agents/skills/MCP/plugins). Null uses OPENCODE_CONFIG_DIR or ~/.config/opencode. */
+    config_dir: z.string().min(1).nullable().default(null),
     service: opencodeServiceSchema,
     default_agent: z.string().min(1).nullable().default(null),
-    default_model: z.string().min(1).nullable().default(null),
     /** Global concurrent stateful runs across all chats. */
     max_concurrent_runs: z.number().int().min(1).default(2),
     prompt_timeout_ms: z
@@ -167,6 +165,8 @@ const loggingSchema = z
   .object({
     level: z.enum(["trace", "debug", "info", "warn", "error", "fatal", "silent"]).default("info"),
     audit_retention_days: z.number().int().positive().default(90),
+    run_retention_days: z.number().int().positive().default(90),
+    approval_retention_days: z.number().int().positive().default(30),
     store_prompt_content: z.boolean().default(false),
     redact: z.array(z.string()).default([]),
     pretty: z.boolean().optional(),
@@ -190,7 +190,6 @@ const chatSchema = z
     /** Dedicated empty target directory; defaults to <database dir>/chat. */
     path: z.string().min(1).nullable().default(null),
     agent: z.string().min(1).nullable().default(null),
-    model: z.string().min(1).nullable().default(null),
   })
   .strict()
   .prefault({});
@@ -223,6 +222,23 @@ const storageSchema = z
     plugins_dir: z.string().min(1).default("var/plugins"),
     /** Delete downloaded inbound images that were not used after this many hours. */
     inbox_ttl_hours: z.number().int().positive().default(24),
+  })
+  .strict()
+  .prefault({});
+
+const napcatSchema = z
+  .object({
+    /** NapCat data dir containing config/webui.json and cache/qrcode.png. */
+    data_dir: z.string().min(1).nullable().default(null),
+    webui_url: z
+      .string()
+      .url()
+      .refine(
+        (value) => value.startsWith("http://") || value.startsWith("https://"),
+        "napcat.webui_url must start with http:// or https://",
+      )
+      .nullable()
+      .default(null),
   })
   .strict()
   .prefault({});
@@ -326,7 +342,7 @@ export const adminSchema = z
 
 const configObjectSchema = z
   .object({
-    version: z.literal(2),
+    version: z.literal(3),
     server: z
       .object({
         host: z.string().default("127.0.0.1"),
@@ -337,6 +353,7 @@ const configObjectSchema = z
       .strict()
       .prefault({}),
     onebot: onebotSchema,
+    napcat: napcatSchema,
     opencode: opencodeSchema,
     security: securitySchema,
     chat: chatSchema,
@@ -369,7 +386,7 @@ const configObjectSchema = z
   .strict();
 
 /**
- * Base V2 configuration. The built-in @chat target is materialized after
+ * V3 configuration. The built-in @chat target is materialized after
  * storage paths are resolved; keeping it in the project map lets the existing
  * session/audit/quota code paths work unchanged.
  */

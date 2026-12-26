@@ -118,7 +118,6 @@ export interface PluginConversation {
   projectId: string;
   sessionId: string | null;
   agent: string | null;
-  model: string | null;
 }
 
 /**

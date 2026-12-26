@@ -31,7 +31,12 @@ interface AdminHarness {
   csrf: string;
 }
 
-async function startAdminApp(): Promise<AdminHarness> {
+interface StartAdminAppOptions {
+  napcatDataDir?: string;
+  onebot?: { connected?: boolean; loginOk?: boolean | null; selfId?: number | null };
+}
+
+async function startAdminApp(options: StartAdminAppOptions = {}): Promise<AdminHarness> {
   const root = await mkdtemp(join(tmpdir(), "qq-admin-"));
   const projectPath = join(root, "project");
   const promptRoot = join(root, "prompts");
@@ -41,10 +46,21 @@ async function startAdminApp(): Promise<AdminHarness> {
   await writeFile(
     configPath,
     stringify({
-      version: 2,
+      version: 3,
       server: { port: 0 },
       onebot: { url: "ws://127.0.0.1:3001", access_token: "test" },
-      opencode: { service: { mode: "off", base_url: "http://127.0.0.1:1" } },
+      ...(options.napcatDataDir !== undefined
+        ? {
+            napcat: {
+              data_dir: options.napcatDataDir,
+              webui_url: "http://127.0.0.1:6099",
+            },
+          }
+        : {}),
+      opencode: {
+        config_dir: openCodeConfigDir,
+        service: { mode: "off", base_url: "http://127.0.0.1:1" },
+      },
       storage: {
         database_path: join(root, "bridge.db"),
         inbox_dir: join(root, "inbox"),
@@ -75,6 +91,9 @@ async function startAdminApp(): Promise<AdminHarness> {
   config.server.port = 0;
   const store = new SqliteStore(":memory:");
   const onebot = new FakeOneBot();
+  if (options.onebot?.connected !== undefined) onebot.connected = options.onebot.connected;
+  if (options.onebot?.loginOk !== undefined) onebot.loginOk = options.onebot.loginOk;
+  if (options.onebot?.selfId !== undefined) onebot.selfId = options.onebot.selfId;
   const agent = new FakeAgent();
   const logger = buildLogger(config, { env: { NODE_ENV: "test", LOG_LEVEL: "silent" } });
   const app = new App(config, {
@@ -85,7 +104,6 @@ async function startAdminApp(): Promise<AdminHarness> {
     configPath,
     adminPassword: ADMIN_PASSWORD,
     promptRoot,
-    openCodeConfigDir,
   });
   await app.start();
   disposers.push(async () => {
@@ -277,7 +295,7 @@ describe("Admin HTTP API", () => {
     const invalid = await request(harness, "/admin/api/config", {
       method: "PUT",
       body: {
-        content: "version: 2\nusers:\n  not-a-qq:\n    role: owner\n",
+        content: "version: 3\nusers:\n  not-a-qq:\n    role: owner\n",
         expectedHash: updateBody.hash,
       },
     });
@@ -319,6 +337,14 @@ describe("Admin HTTP API", () => {
     expect(user).toMatchObject({ hourlyLimit: null, hourlyUsage: 0 });
   });
 
+  it("surfaces config read failures instead of returning an access snapshot", async () => {
+    const harness = await startAdminApp();
+    await rm(harness.configPath);
+    const response = await request(harness, "/admin/api/access");
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ error: "config_unreadable" });
+  });
+
   it("edits users and internal projects without sending path keys in the body", async () => {
     const harness = await startAdminApp();
     let snapshot = await access(harness);
@@ -348,6 +374,116 @@ describe("Admin HTTP API", () => {
     snapshot = await access(harness);
     expect(snapshot.projects.find((item) => item.id === "other")?.hidden).toBe(true);
     expect(snapshot.projects.some((item) => item.id === "other")).toBe(true);
+  });
+
+  it("lists live OpenCode agents for projects and validates project agent selection", async () => {
+    const harness = await startAdminApp();
+    harness.agent.agents.push({
+      id: "review",
+      name: "Review",
+      description: "Review agent",
+      mode: "primary",
+      model: "fake/model-b",
+      hidden: false,
+    });
+    harness.agent.agents.push({
+      id: "helper",
+      name: "Helper",
+      description: "Hidden subagent",
+      mode: "subagent",
+      model: null,
+      hidden: false,
+    });
+
+    const list = await request(harness, "/admin/api/agents?projectId=demo");
+    expect(list.status).toBe(200);
+    const listBody = (await list.json()) as {
+      agents: Array<{ id: string; mode: string; hidden: boolean }>;
+    };
+    expect(listBody.agents.map((agent) => agent.id)).toContain("build");
+    expect(listBody.agents.map((agent) => agent.id)).toContain("review");
+
+    const missingProject = await request(harness, "/admin/api/agents?projectId=nope");
+    expect(missingProject.status).toBe(404);
+    expect(await missingProject.json()).toMatchObject({ error: "project_not_found" });
+
+    const snapshot = await access(harness);
+    const invalid = await request(harness, "/admin/api/projects/other", {
+      method: "PUT",
+      configHash: snapshot.configHash,
+      body: {
+        path: harness.projectPath,
+        agent: "helper",
+      },
+    });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toMatchObject({ error: "invalid_agent" });
+
+    const invalidId = await request(harness, "/admin/api/projects/other", {
+      method: "PUT",
+      configHash: snapshot.configHash,
+      body: {
+        path: harness.projectPath,
+        agent: "does-not-exist",
+      },
+    });
+    expect(invalidId.status).toBe(400);
+    expect(await invalidId.json()).toMatchObject({ error: "invalid_agent" });
+
+    const valid = await request(harness, "/admin/api/projects/other", {
+      method: "PUT",
+      configHash: snapshot.configHash,
+      body: {
+        path: harness.projectPath,
+        agent: "review",
+      },
+    });
+    expect(valid.status).toBe(200);
+    const source = await readFile(harness.configPath, "utf8");
+    expect(source).toContain("agent: review");
+    expect(source).not.toContain("model:");
+
+    const updated = await access(harness);
+    const inherited = await request(harness, "/admin/api/projects/other", {
+      method: "PUT",
+      configHash: updated.configHash,
+      body: {
+        path: harness.projectPath,
+        agent: null,
+      },
+    });
+    expect(inherited.status).toBe(200);
+    const latest = await access(harness);
+
+    const originalListAgents = harness.agent.listAgents.bind(harness.agent);
+    harness.agent.listAgents = async () => {
+      throw new Error("opencode down");
+    };
+    const unavailable = await request(harness, "/admin/api/agents?projectId=demo");
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.json()).toMatchObject({ error: "opencode_unavailable" });
+
+    const unavailableSave = await request(harness, "/admin/api/projects/other", {
+      method: "PUT",
+      configHash: latest.configHash,
+      body: {
+        path: harness.projectPath,
+        agent: "review",
+      },
+    });
+    expect(unavailableSave.status).toBe(503);
+    expect(await unavailableSave.json()).toMatchObject({ error: "opencode_unavailable" });
+
+    const inheritWhileUnavailable = await request(harness, "/admin/api/projects/other", {
+      method: "PUT",
+      configHash: latest.configHash,
+      body: {
+        path: harness.projectPath,
+        agent: null,
+      },
+    });
+    expect(inheritWhileUnavailable.status).toBe(200);
+    harness.agent.listAgents = originalListAgents;
   });
 
   it("manages prompt files and backups without path traversal", async () => {
@@ -389,6 +525,65 @@ describe("Admin HTTP API", () => {
       body: { content: "nope" },
     });
     expect(invalid.status).toBe(400);
+  });
+
+  it("deletes agent files with backup, reload, audit and plugin-managed protection", async () => {
+    const harness = await startAdminApp();
+    expect(harness.openCodeConfigDir).toBe(join(harness.root, "opencode"));
+    await mkdir(harness.promptRoot, { recursive: true });
+    await writeFile(join(harness.promptRoot, "mine.md"), "v1\n", "utf8");
+    await writeFile(
+      join(harness.promptRoot, "qq-rp.md"),
+      "---\n# managed by @opencode-qq/roleplay; version: 0.4.0\n---\n\nRP\n",
+      "utf8",
+    );
+
+    const meta = await request(harness, "/admin/api/meta");
+    expect(meta.status).toBe(200);
+    expect(await meta.json()).toMatchObject({ openCodeConfigDir: harness.openCodeConfigDir });
+
+    const prompts = await request(harness, "/admin/api/prompts");
+    expect(await prompts.json()).toMatchObject({ configDir: harness.openCodeConfigDir });
+
+    const reloadsBefore = harness.agent.reloads;
+    const deleted = await request(harness, "/admin/api/prompts/mine.md", { method: "DELETE" });
+    expect(deleted.status).toBe(200);
+    const body = (await deleted.json()) as {
+      name: string;
+      backup: string | null;
+      reload: { ok: boolean };
+    };
+    expect(body.name).toBe("mine.md");
+    expect(body.backup).not.toBeNull();
+    expect(await readFile(body.backup ?? "", "utf8")).toBe("v1\n");
+    expect(body.reload.ok).toBe(true);
+    expect(harness.agent.reloads).toBe(reloadsBefore + 1);
+    await expect(readFile(join(harness.promptRoot, "mine.md"), "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+
+    const protectedDelete = await request(harness, "/admin/api/prompts/qq-rp.md", {
+      method: "DELETE",
+    });
+    expect(protectedDelete.status).toBe(409);
+    expect(await protectedDelete.json()).toMatchObject({ error: "prompt_managed" });
+
+    const badOverride = await request(harness, "/admin/api/prompts/qq-rp.md?override=yes", {
+      method: "DELETE",
+    });
+    expect(badOverride.status).toBe(400);
+
+    const forcedDelete = await request(harness, "/admin/api/prompts/qq-rp.md?override=true", {
+      method: "DELETE",
+    });
+    expect(forcedDelete.status).toBe(200);
+
+    const missing = await request(harness, "/admin/api/prompts/missing.md", { method: "DELETE" });
+    expect(missing.status).toBe(404);
+
+    const audit = await request(harness, "/admin/api/audit?limit=50");
+    const auditBody = (await audit.json()) as { entries: Array<{ action: string }> };
+    expect(auditBody.entries.map((entry) => entry.action)).toContain("admin.prompt.deleted");
   });
 
   it("writes a plugin-referenced secret and reloads that plugin", async () => {
@@ -1089,6 +1284,92 @@ describe("Admin HTTP API", () => {
     expect(unknown.status).toBe(400);
     expect(await unknown.json()).toMatchObject({ error: "invalid_request" });
     expect(await readFile(harness.configPath, "utf8")).toBe(before);
+  });
+
+  it("requires auth for NapCat login APIs and returns unconfigured by default", async () => {
+    const harness = await startAdminApp();
+    const unauthLogin = await fetch(`${harness.baseUrl}/admin/api/napcat/login`);
+    expect(unauthLogin.status).toBe(401);
+    const unauthQrcode = await fetch(`${harness.baseUrl}/admin/api/napcat/qrcode`);
+    expect(unauthQrcode.status).toBe(401);
+
+    const login = await request(harness, "/admin/api/napcat/login");
+    expect(login.status).toBe(200);
+    const snapshot = (await login.json()) as Record<string, unknown>;
+    expect(snapshot).toMatchObject({
+      configured: false,
+      configuredReason: "data_dir_not_configured",
+      webuiUrl: null,
+      tokenAvailable: false,
+      qrcodeAvailable: false,
+      qrcodeVersion: null,
+      qrcodeUpdatedAt: null,
+    });
+    const qrcode = await request(harness, "/admin/api/napcat/qrcode");
+    expect(qrcode.status).toBe(404);
+    expect(await qrcode.json()).toMatchObject({ error: "qrcode_unavailable" });
+  });
+
+  it("serves NapCat login status and the no-store QR image", async () => {
+    const napcatDir = await mkdtemp(join(tmpdir(), "qq-admin-napcat-"));
+    disposers.push(async () => rm(napcatDir, { recursive: true, force: true }));
+    const token = "tok en+/=&中文";
+    await mkdir(join(napcatDir, "config"), { recursive: true });
+    await mkdir(join(napcatDir, "cache"), { recursive: true });
+    await writeFile(join(napcatDir, "config", "webui.json"), JSON.stringify({ token }), "utf8");
+    const qrcodeBytes = await readFile(join(process.cwd(), "tests/fixtures/red.png"));
+    await writeFile(join(napcatDir, "cache", "qrcode.png"), qrcodeBytes);
+    const harness = await startAdminApp({
+      napcatDataDir: napcatDir,
+      onebot: { connected: true, loginOk: false, selfId: 123456 },
+    });
+
+    const login = await request(harness, "/admin/api/napcat/login");
+    expect(login.status).toBe(200);
+    const snapshot = (await login.json()) as {
+      configured: boolean;
+      configuredReason: string | null;
+      webuiUrl: string | null;
+      tokenAvailable: boolean;
+      loginOk: boolean | null;
+      connected: boolean;
+      selfId: number | null;
+      qrcodeAvailable: boolean;
+      qrcodeVersion: string | null;
+      qrcodeUpdatedAt: number | null;
+    };
+    expect(snapshot).toMatchObject({
+      configured: true,
+      configuredReason: null,
+      tokenAvailable: true,
+      webuiUrl: `http://127.0.0.1:6099/webui?token=${encodeURIComponent(token)}`,
+      loginOk: false,
+      connected: true,
+      selfId: 123456,
+      qrcodeAvailable: true,
+    });
+    expect(snapshot.qrcodeVersion).not.toBeNull();
+    expect(typeof snapshot.qrcodeUpdatedAt).toBe("number");
+    expect(snapshot).not.toHaveProperty("token");
+
+    const qrcode = await request(harness, "/admin/api/napcat/qrcode");
+    expect(qrcode.status).toBe(200);
+    expect(qrcode.headers.get("content-type")).toContain("image/png");
+    expect(qrcode.headers.get("cache-control")).toContain("no-store");
+    expect(Buffer.from(await qrcode.arrayBuffer()).equals(qrcodeBytes)).toBe(true);
+
+    const audit = await request(harness, "/admin/api/audit?limit=100");
+    expect(audit.status).toBe(200);
+    expect(await audit.text()).not.toContain(token);
+
+    await rm(join(napcatDir, "cache", "qrcode.png"));
+    const missing = await request(harness, "/admin/api/napcat/qrcode");
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ error: "qrcode_unavailable" });
+    const afterDelete = (await (await request(harness, "/admin/api/napcat/login")).json()) as {
+      qrcodeAvailable: boolean;
+    };
+    expect(afterDelete.qrcodeAvailable).toBe(false);
   });
 
   it("serves the WebUI static root and reports 503 JSON when it is not built", async () => {

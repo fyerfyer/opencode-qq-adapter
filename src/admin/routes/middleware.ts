@@ -2,8 +2,8 @@ import type { Hono } from "hono";
 import type { Logger } from "pino";
 import { ZodError } from "zod";
 import type { AppConfig } from "../../config/schema.js";
+import type { AdminService } from "../admin-service.js";
 import { mapAdminError } from "../errors.js";
-import type { AdminService } from "../service.js";
 import {
   type AdminEnv,
   clientMeta,

@@ -2,7 +2,6 @@ import { isChatProjectId } from "../chat/project.js";
 import type { AuditRecord } from "../domain/audit.js";
 import { parseApprovalDecision } from "../opencode/permission-parse.js";
 import { formatDiff, formatProjects, formatStatus, HELP_TEXT } from "./format.js";
-import { type ModelSource, resolveEffectiveModel } from "./model.js";
 import type { CommandHandler, RouterDeps } from "./types.js";
 
 /** Built-in names that plugins may not shadow. Keep this list in sync with createCommands. */
@@ -22,7 +21,6 @@ export const CORE_COMMAND_NAMES = new Set([
   "reject",
   "reload",
   "audit",
-  "model",
   "agent",
   "sessions",
   "switch",
@@ -288,97 +286,6 @@ export function createCommands(deps: RouterDeps): Map<string, CommandHandler> {
     await deps.sender.reply(message.chat, message.id, formatAudit(records));
   });
 
-  commands.set("model", async ({ message, args }) => {
-    const actor = deps.policy.actor(message.userId);
-    if (actor === null) return;
-    const conversation = deps.conversations.getConversation(message.chat.chatKey);
-    const sub = (args[0] ?? "").toLowerCase();
-    if (sub === "list") {
-      const directory = targetDirectory(deps, message.chat.chatKey);
-      let models: Awaited<ReturnType<typeof deps.agent.listModels>>;
-      try {
-        models = await deps.agent.listModels(directory ?? undefined);
-      } catch (error) {
-        await deps.sender.reply(
-          message.chat,
-          message.id,
-          `读取模型列表失败：${errorMessage(error)}`,
-        );
-        return;
-      }
-      const provider = args[1];
-      const visible = models
-        .filter((model) => model.enabled)
-        .filter((model) => provider === undefined || model.providerID === provider)
-        .sort((a, b) => a.providerID.localeCompare(b.providerID) || a.name.localeCompare(b.name));
-      if (visible.length === 0) {
-        await deps.sender.reply(
-          message.chat,
-          message.id,
-          provider
-            ? `provider '${provider}' 没有可用模型。`
-            : "OpenCode 没有返回可用模型；请先配置 provider。",
-        );
-        return;
-      }
-      const current = (
-        await resolveEffectiveModel({
-          agent: deps.agent,
-          config: deps.config,
-          conversation,
-          directory,
-        })
-      ).model;
-      const lines = [`可用模型（${visible.length}）：`];
-      for (const model of visible.slice(0, 30)) {
-        const marker = model.id === current ? "*" : "-";
-        const variants =
-          model.variants.length > 0 ? ` (variants: ${model.variants.join(", ")})` : "";
-        lines.push(`${marker} ${model.id} — ${model.name}${variants}`);
-      }
-      if (visible.length > 30) lines.push(`… 其余 ${visible.length - 30} 个已省略`);
-      lines.push("使用 !model provider/model 切换。");
-      await deps.sender.reply(message.chat, message.id, lines.join("\n"));
-      return;
-    }
-
-    if (args.length > 0) {
-      const model = args[0] ?? "";
-      if (!model.includes("/")) {
-        await deps.sender.reply(message.chat, message.id, "用法：!model provider/model");
-        return;
-      }
-      const result = await deps.conversations.setModel(message.chat.chatKey, model);
-      if (!result.ok) {
-        await deps.sender.reply(message.chat, message.id, result.reason ?? "切换模型失败。");
-        return;
-      }
-      deps.audit.record({
-        ts: Date.now(),
-        actorQq: message.userId,
-        chatKey: message.chat.chatKey,
-        projectId: conversation?.projectId ?? null,
-        action: "conversation.model_changed",
-        detail: { model },
-      });
-      await deps.sender.reply(message.chat, message.id, `已切换模型：${model}`);
-      return;
-    }
-
-    const directory = targetDirectory(deps, message.chat.chatKey);
-    const resolved = await resolveEffectiveModel({
-      agent: deps.agent,
-      config: deps.config,
-      conversation,
-      directory,
-    });
-    await deps.sender.reply(
-      message.chat,
-      message.id,
-      `当前模型：${resolved.model ?? "OpenCode 默认"}（${modelSourceLabel(resolved.source)}）\n使用 !model list 查看可用模型，!model provider/model 切换。`,
-    );
-  });
-
   commands.set("agent", async ({ message, args }) => {
     const actor = deps.policy.actor(message.userId);
     if (actor === null) return;
@@ -541,21 +448,6 @@ function targetDirectory(deps: RouterDeps, chatKey: string): string | null {
 function errorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   return message.length > 240 ? `${message.slice(0, 240)}…` : message;
-}
-
-function modelSourceLabel(source: ModelSource): string {
-  switch (source) {
-    case "conversation":
-      return "会话覆盖";
-    case "agent":
-      return "Agent 默认";
-    case "project":
-      return "项目配置";
-    case "opencode":
-      return "OpenCode 默认";
-    case "none":
-      return "OpenCode 默认";
-  }
 }
 
 function formatAudit(records: AuditRecord[]): string {

@@ -68,7 +68,6 @@ async function seedSession(
     sessionId,
     actorQq: options.actorQq ?? 20000,
     agent: null,
-    model: null,
     createdAt: 1,
     lastActiveAt: 2,
   });

@@ -85,12 +85,10 @@ export class OpenCodeAgent implements AgentPort {
 
   async createSession(input: AgentSessionInput): Promise<AgentSession> {
     const client = await this.#getHealthyClient();
-    const model = input.model ? parseModelRef(input.model) : undefined;
     const session = await client.session.create({
       location: { directory: input.directory },
       ...(input.title ? { title: input.title } : {}),
       ...(input.agent ? { agent: input.agent } : {}),
-      ...(model ? { model } : {}),
     });
     this.#logger.info(
       {

@@ -20,14 +20,13 @@ export function createConversationsRepository(db: Database.Database): StorePort[
     upsert: (record: ConversationRecord): void => {
       db.prepare(
         `INSERT INTO conversations
-           (chat_key, project_id, session_id, actor_qq, agent, model, created_at, last_active_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           (chat_key, project_id, session_id, actor_qq, agent, created_at, last_active_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(chat_key) DO UPDATE SET
            project_id = excluded.project_id,
            session_id = excluded.session_id,
            actor_qq = excluded.actor_qq,
            agent = excluded.agent,
-           model = excluded.model,
            last_active_at = excluded.last_active_at`,
       ).run(
         record.chatKey,
@@ -35,28 +34,28 @@ export function createConversationsRepository(db: Database.Database): StorePort[
         record.sessionId,
         record.actorQq,
         record.agent,
-        record.model,
         record.createdAt,
         record.lastActiveAt,
       );
     },
-    setSession: (
-      chatKey: string,
-      sessionId: string | null,
-      agent: string | null,
-      model: string | null,
-    ): void => {
+    setSession: (chatKey: string, sessionId: string | null, agent: string | null): void => {
       db.prepare(
         `UPDATE conversations
-         SET session_id = ?, agent = ?, model = ?, last_active_at = ?
+         SET session_id = ?, agent = ?, last_active_at = ?
          WHERE chat_key = ?`,
-      ).run(sessionId, agent, model, Date.now(), chatKey);
+      ).run(sessionId, agent, Date.now(), chatKey);
     },
     list: (): ConversationRecord[] => {
       const rows = db
         .prepare("SELECT * FROM conversations ORDER BY last_active_at DESC")
         .all() as ConversationRow[];
       return rows.map(mapConversation);
+    },
+    count: (): number => {
+      const row = db.prepare("SELECT COUNT(*) AS count FROM conversations").get() as {
+        count: number;
+      };
+      return row.count;
     },
   };
 }

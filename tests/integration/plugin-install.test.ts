@@ -64,7 +64,7 @@ describe("plugin installer integration", () => {
     await writeFile(
       configPath,
       stringify({
-        version: 2,
+        version: 3,
         server: { host: "127.0.0.1", port: 0 },
         onebot: { url: "ws://127.0.0.1:1", access_token: "integration" },
         opencode: { service: { mode: "off", base_url: "http://127.0.0.1:1" } },

@@ -50,6 +50,9 @@ export interface AgentFile extends AgentFileSummary {
 export interface AgentFileAdapterOptions {
   /** Override for tests. Defaults to `<openCodeConfigDir>/agents`. */
   root?: string;
+  /** Explicit OpenCode profile root (`opencode.config_dir`). */
+  configDir?: string | null;
+  env?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -62,7 +65,11 @@ export class AgentFileAdapter {
   readonly #root: string;
 
   constructor(options: AgentFileAdapterOptions = {}) {
-    this.#root = options.root ?? join(resolveOpenCodeConfigDir(), "agents");
+    const configDir = resolveOpenCodeConfigDir({
+      ...(options.configDir !== undefined ? { configDir: options.configDir } : {}),
+      ...(options.env !== undefined ? { env: options.env } : {}),
+    });
+    this.#root = options.root ?? join(configDir, "agents");
   }
 
   get root(): string {
@@ -121,7 +128,13 @@ export class AgentFileAdapter {
     }
     await mkdir(this.#root, { recursive: true, mode: 0o700 });
     const path = join(this.#root, safeName);
-    const existing = await readFile(path, "utf8").catch(() => null);
+    let existing: string | null;
+    try {
+      existing = await readFile(path, "utf8");
+    } catch (error) {
+      if (!isMissing(error)) throw new AgentFileError("read_failed", describe(error));
+      existing = null;
+    }
     const ownership = existing === null ? null : agentFileOwnership(safeName, existing);
     if (ownership?.owner === "plugin" && options.override !== true) {
       throw new AgentFileError(
@@ -175,6 +188,32 @@ export class AgentFileAdapter {
   ): Promise<AgentFile> {
     const content = await this.readBackup(name, backup);
     return this.write(name, content, options);
+  }
+
+  /**
+   * Back up and remove an agent file. Plugin-managed files require an explicit
+   * override, mirroring write/setModel ownership protection.
+   */
+  async delete(
+    name: string,
+    options: { override?: boolean } = {},
+  ): Promise<{ name: string; backup: string | null }> {
+    const safeName = this.#validateName(name);
+    const file = await this.read(safeName);
+    if (file.owner === "plugin" && options.override !== true) {
+      throw new AgentFileError(
+        "prompt_managed",
+        `此 agent prompt 由 ${file.managedBy ?? "插件"} 管理；请使用高级覆盖后再删除。`,
+      );
+    }
+    const path = join(this.#root, safeName);
+    try {
+      const backup = backupFile(path);
+      await unlink(path);
+      return { name: safeName, backup };
+    } catch (error) {
+      throw new AgentFileError("delete_failed", describe(error));
+    }
   }
 
   async #summary(name: string): Promise<AgentFileSummary> {

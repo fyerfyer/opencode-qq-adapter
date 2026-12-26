@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
@@ -9,6 +9,12 @@ import { ADMIN_USERNAME } from "../../src/admin/auth.js";
 import { hashPassword, verifyPassword } from "../../src/admin/password.js";
 import { loadConfig } from "../../src/config/loader.js";
 import { parseEnvFile } from "../../src/config/paths.js";
+import {
+  installCustomAgent,
+  listAgentFiles,
+  renderCustomAgent,
+  validateCustomAgentId,
+} from "../../src/setup/agent.js";
 import type { SetupError } from "../../src/setup/errors.js";
 import { probeNapcatWebSocket } from "../../src/setup/napcat-probe.js";
 import { installOpenCodePlugin } from "../../src/setup/plugin.js";
@@ -33,7 +39,15 @@ async function runTempSetup(overrides: Parameters<typeof runSetup>[0] = {}) {
     napcat: "skip",
     agent: "default",
     yes: true,
+    service: false,
     skipPlugin: true,
+    env: {
+      ...process.env,
+      HOME: dir,
+      XDG_CONFIG_HOME: join(dir, "xdg-config"),
+      XDG_DATA_HOME: join(dir, "xdg-data"),
+      XDG_STATE_HOME: join(dir, "xdg-state"),
+    },
     output: () => undefined,
     ...overrides,
   });
@@ -95,9 +109,12 @@ describe("setup wizard", () => {
     const env = parseEnvFile(envSource);
     expect(env.NAPCAT_ACCESS_TOKEN).toBeTruthy();
     expect(env.QQ_BRIDGE_INTERNAL_TOKEN).toBeTruthy();
-    expect(env.OPENCODE_QQ_ADMIN_PASSWORD).toBe(result.adminPassword);
+    expect(env.OPENCODE_QQ_ADMIN_PASSWORD).toBeUndefined();
     expect(result.adminPassword).toBeTruthy();
     expect(result.napcatMode).toBe("skip");
+    const databasePath = join(result.dataDir, "opencode-qq.db");
+    const storedHash = await readAdminHash(databasePath);
+    expect(await verifyPassword(result.adminPassword ?? "", storedHash)).toBe(true);
 
     const envMode = (await stat(result.envPath)).mode & 0o777;
     expect(envMode).toBe(0o600);
@@ -106,7 +123,22 @@ describe("setup wizard", () => {
       checkPaths: true,
       env: { ...process.env, ...env },
     });
-    expect(loaded.config.version).toBe(2);
+    expect(loaded.config.version).toBe(3);
+    expect(loaded.config.projects.demo?.agent).toBeNull();
+    expect(loaded.config.projects.demo).not.toHaveProperty("model");
+    expect(loaded.config.chat).not.toHaveProperty("model");
+    expect(loaded.config.napcat).toEqual({ data_dir: null, webui_url: null });
+    expect(loaded.config.opencode).not.toHaveProperty("default_model");
+    expect(loaded.config.opencode.config_dir).toBe(join(result.dataDir, "opencode"));
+    expect(loaded.config.opencode.service).toEqual({
+      mode: "off",
+      base_url: "http://127.0.0.1:4098",
+      username: "",
+      password: "",
+      version: ">=2.0.0 <3.0.0",
+    });
+    expect(loaded.config.logging.run_retention_days).toBe(90);
+    expect(loaded.config.logging.approval_retention_days).toBe(30);
     expect(loaded.config.users["12345678"]?.role).toBe("owner");
     expect(loaded.config.users["12345678"]).not.toHaveProperty("write_projects");
     expect(loaded.config.projects.demo?.path).toBe(result.projects[0]?.path);
@@ -180,14 +212,18 @@ describe("setup wizard", () => {
     const { result } = await runTempSetup({ adminPassword: "explicit-admin-password" });
     expect(result.adminPassword).toBe("explicit-admin-password");
     const env = parseEnvFile(await readFile(result.envPath, "utf8"));
-    expect(env.OPENCODE_QQ_ADMIN_PASSWORD).toBe("explicit-admin-password");
+    expect(env.OPENCODE_QQ_ADMIN_PASSWORD).toBeUndefined();
+    const hash = await readAdminHash(join(result.dataDir, "opencode-qq.db"));
+    expect(await verifyPassword("explicit-admin-password", hash)).toBe(true);
   });
 
-  it("writes an admin password with spaces and hash characters safely", async () => {
+  it("stores an admin password with spaces and hash characters in SQLite only", async () => {
     const { result } = await runTempSetup({ adminPassword: "my admin # password" });
     expect(result.adminPassword).toBe("my admin # password");
     const env = parseEnvFile(await readFile(result.envPath, "utf8"));
-    expect(env.OPENCODE_QQ_ADMIN_PASSWORD).toBe("my admin # password");
+    expect(env.OPENCODE_QQ_ADMIN_PASSWORD).toBeUndefined();
+    const hash = await readAdminHash(join(result.dataDir, "opencode-qq.db"));
+    expect(await verifyPassword("my admin # password", hash)).toBe(true);
   });
 
   it("prompts for an admin password on a fresh database", async () => {
@@ -200,6 +236,7 @@ describe("setup wizard", () => {
       projects: [{ id: "demo", path: dir }],
       napcat: "skip",
       agent: "default",
+      service: false,
       prompt: promptStub({ password: async () => passwords() }),
       skipPlugin: true,
       skipDoctor: true,
@@ -207,7 +244,9 @@ describe("setup wizard", () => {
     });
     expect(result.adminPassword).toBe("chosen-admin-password");
     const env = parseEnvFile(await readFile(result.envPath, "utf8"));
-    expect(env.OPENCODE_QQ_ADMIN_PASSWORD).toBe("chosen-admin-password");
+    expect(env.OPENCODE_QQ_ADMIN_PASSWORD).toBeUndefined();
+    const hash = await readAdminHash(join(dir, "data", "opencode-qq.db"));
+    expect(await verifyPassword("chosen-admin-password", hash)).toBe(true);
   });
 
   it("generates an admin password when the interactive password is empty", async () => {
@@ -219,6 +258,7 @@ describe("setup wizard", () => {
       projects: [{ id: "demo", path: dir }],
       napcat: "skip",
       agent: "default",
+      service: false,
       prompt: promptStub({ password: async () => "" }),
       skipPlugin: true,
       skipDoctor: true,
@@ -226,7 +266,9 @@ describe("setup wizard", () => {
     });
     expect(result.adminPassword).toMatch(/^[A-Za-z0-9_-]{20,}$/);
     const env = parseEnvFile(await readFile(result.envPath, "utf8"));
-    expect(env.OPENCODE_QQ_ADMIN_PASSWORD).toBe(result.adminPassword);
+    expect(env.OPENCODE_QQ_ADMIN_PASSWORD).toBeUndefined();
+    const hash = await readAdminHash(join(dir, "data", "opencode-qq.db"));
+    expect(await verifyPassword(result.adminPassword ?? "", hash)).toBe(true);
   });
 
   it("reprompts when a new admin password is too short or does not match", async () => {
@@ -245,6 +287,7 @@ describe("setup wizard", () => {
       projects: [{ id: "demo", path: dir }],
       napcat: "skip",
       agent: "default",
+      service: false,
       prompt: promptStub({ password: async () => passwords() }),
       skipPlugin: true,
       skipDoctor: true,
@@ -265,6 +308,7 @@ describe("setup wizard", () => {
       projects: [{ id: "demo", path: dir }],
       napcat: "skip",
       agent: "default",
+      service: false,
       prompt: promptStub({ password: async () => passwords() }),
       skipPlugin: true,
       skipDoctor: true,
@@ -288,8 +332,16 @@ describe("setup wizard", () => {
       projects: [{ id: "demo", path: dir }],
       napcat: "skip",
       agent: "default",
+      service: false,
       prompt: promptStub({
-        select: (async <T extends string>() => "keep" as T) as Prompt["select"],
+        select: (async <T extends string>(
+          question: string,
+          options: Array<{ value: T; label: string }>,
+          defaultIndex = 0,
+        ) => {
+          if (question.startsWith("Admin password")) return "keep" as T;
+          return options[defaultIndex]?.value ?? (options[0]?.value as T);
+        }) as Prompt["select"],
       }),
       skipPlugin: true,
       skipDoctor: true,
@@ -312,8 +364,16 @@ describe("setup wizard", () => {
       projects: [{ id: "demo", path: dir }],
       napcat: "skip",
       agent: "default",
+      service: false,
       prompt: promptStub({
-        select: (async <T extends string>() => "reset" as T) as Prompt["select"],
+        select: (async <T extends string>(
+          question: string,
+          options: Array<{ value: T; label: string }>,
+          defaultIndex = 0,
+        ) => {
+          if (question.startsWith("Admin password")) return "reset" as T;
+          return options[defaultIndex]?.value ?? (options[0]?.value as T);
+        }) as Prompt["select"],
         password: async () => passwords(),
       }),
       skipPlugin: true,
@@ -343,10 +403,274 @@ describe("setup wizard", () => {
       output: () => undefined,
     });
     expect(result.agentId).toBe("qq-code");
-    expect(result.agentPath).toBe(join(xdg, "opencode", "agents", "qq-code.md"));
+    expect(result.agentPath).toBe(join(result.dataDir, "opencode", "agents", "qq-code.md"));
     expect(await readFile(result.agentPath ?? "", "utf8")).toContain("QQ remote coding agent");
+    expect(result.openCodeConfigDir).toBe(join(result.dataDir, "opencode"));
+    expect(
+      await import("node:fs").then(({ existsSync }) => existsSync(join(xdg, "opencode"))),
+    ).toBe(false);
     const config = await readFile(join(dir, "config.yaml"), "utf8");
     expect(config).toContain("default_agent: qq-code");
+    expect(config).not.toContain("default_model");
+    expect(config).not.toContain("manage_lifecycle");
+  });
+
+  it("selects per-project agents non-interactively and rejects invalid IDs", async () => {
+    const dir = await tempDir();
+    const second = await tempDir();
+    const { configPath, result } = await runTempSetup({
+      projects: [
+        { id: "demo", path: dir },
+        { id: "blog", path: second },
+      ],
+      projectAgents: { demo: "review" },
+      env: { ...process.env, XDG_CONFIG_HOME: join(dir, "xdg") },
+    });
+    expect(result.projects).toEqual([
+      expect.objectContaining({ id: "demo", agent: "review" }),
+      expect.objectContaining({ id: "blog", agent: null }),
+    ]);
+    const env = parseEnvFile(await readFile(result.envPath, "utf8"));
+    const loaded = await loadConfig(configPath, {
+      checkPaths: true,
+      env: { ...process.env, ...env },
+    });
+    expect(loaded.config.projects.demo?.agent).toBe("review");
+    expect(loaded.config.projects.blog?.agent).toBeNull();
+
+    const invalidDir = await tempDir();
+    await expect(
+      runSetup({
+        configPath: join(invalidDir, "config.yaml"),
+        dataDir: join(invalidDir, "data"),
+        ownerQq: "12345678",
+        projects: [{ id: "demo", path: invalidDir }],
+        projectAgents: { demo: "bad id!" },
+        napcat: "skip",
+        agent: "default",
+        yes: true,
+        skipPlugin: true,
+        skipDoctor: true,
+        env: { ...process.env, XDG_CONFIG_HOME: join(invalidDir, "xdg") },
+        output: () => undefined,
+      }),
+    ).rejects.toMatchObject({ code: "invalid" } satisfies Partial<SetupError>);
+  });
+
+  it("prompts for a project agent and creates a custom agent file interactively", async () => {
+    const dir = await tempDir();
+    const xdg = join(dir, "xdg");
+    const customId = "demo-agent";
+    const result = await runSetup({
+      configPath: join(dir, "config.yaml"),
+      dataDir: join(dir, "data"),
+      ownerQq: "12345678",
+      projects: [{ id: "demo", path: dir }],
+      napcat: "skip",
+      agent: "default",
+      adminPassword: "custom-admin-password",
+      service: false,
+      prompt: promptStub({
+        select: (async <T extends string>(
+          question: string,
+          options: Array<{ value: T; label: string }>,
+          defaultIndex = 0,
+        ) => {
+          if (question.startsWith("Agent for project")) return "create" as T;
+          return options[defaultIndex]?.value ?? (options[0]?.value as T);
+        }) as Prompt["select"],
+        ask: async (question, defaultValue = "") =>
+          question.startsWith("New agent ID") ? customId : defaultValue,
+      }),
+      skipPlugin: true,
+      skipDoctor: true,
+      env: { ...process.env, XDG_CONFIG_HOME: xdg },
+      output: () => undefined,
+    });
+    expect(result.projects[0]?.agent).toBe(customId);
+    const profileDir = join(result.dataDir, "opencode");
+    const agentPath = join(profileDir, "agents", `${customId}.md`);
+    const agentContent = await readFile(agentPath, "utf8");
+    expect(agentContent).toContain(`Custom agent ${customId}`);
+    expect(agentContent).toContain("mode: primary");
+    expect(listAgentFiles(profileDir)).toContain(customId);
+    expect(
+      await import("node:fs").then(({ existsSync }) => existsSync(join(xdg, "opencode"))),
+    ).toBe(false);
+    const env = parseEnvFile(await readFile(result.envPath, "utf8"));
+    const loaded = await loadConfig(result.configPath, {
+      checkPaths: true,
+      env: { ...process.env, ...env },
+    });
+    expect(loaded.config.projects.demo?.agent).toBe(customId);
+  });
+
+  it("lets interactive setup choose an existing agent file for a project", async () => {
+    const dir = await tempDir();
+    const xdg = join(dir, "xdg");
+    const openCodeDir = join(dir, "data", "opencode");
+    await mkdir(join(openCodeDir, "agents"), { recursive: true });
+    await writeFile(
+      join(openCodeDir, "agents", "review.md"),
+      "---\ndescription: Review\nmode: primary\n---\n\nReview carefully.\n",
+      "utf8",
+    );
+    const result = await runSetup({
+      configPath: join(dir, "config.yaml"),
+      dataDir: join(dir, "data"),
+      ownerQq: "12345678",
+      projects: [{ id: "demo", path: dir }],
+      napcat: "skip",
+      agent: "default",
+      adminPassword: "custom-admin-password",
+      service: false,
+      prompt: promptStub({
+        select: (async <T extends string>(
+          question: string,
+          options: Array<{ value: T; label: string }>,
+          defaultIndex = 0,
+        ) => {
+          if (question.startsWith("Agent for project")) return "existing" as T;
+          if (question.includes("Existing agent")) {
+            expect(options.map((option) => option.value)).toContain("review");
+            return options[0]?.value as T;
+          }
+          return options[defaultIndex]?.value ?? (options[0]?.value as T);
+        }) as Prompt["select"],
+      }),
+      skipPlugin: true,
+      skipDoctor: true,
+      env: { ...process.env, XDG_CONFIG_HOME: xdg },
+      output: () => undefined,
+    });
+    expect(result.projects[0]?.agent).toBe("review");
+  });
+
+  it("renders custom agents and protects plugin-managed agent files", async () => {
+    expect(renderCustomAgent("my-agent")).toContain("description: Custom agent my-agent");
+    expect(() => validateCustomAgentId("../evil")).toThrow();
+    const dir = await tempDir();
+    const openCodeConfigDir = join(dir, "opencode");
+    const agentsDir = join(openCodeConfigDir, "agents");
+    await mkdir(agentsDir, { recursive: true });
+    const managedPath = join(agentsDir, "managed.md");
+    await writeFile(
+      managedPath,
+      "---\n# managed by @opencode-qq/roleplay; version: 0.1.0\ndescription: RP\n---\n\nBody\n",
+      "utf8",
+    );
+    expect(() => installCustomAgent(openCodeConfigDir, "managed")).toThrow(/managed by/);
+    const forced = installCustomAgent(openCodeConfigDir, "managed", { force: true });
+    expect(forced.warnings.join("\n")).toContain("Backed up existing agent");
+    expect(await readFile(managedPath, "utf8")).toContain("Custom agent managed");
+    const existingPath = join(agentsDir, "plain.md");
+    await writeFile(existingPath, "old content\n", "utf8");
+    const plain = installCustomAgent(openCodeConfigDir, "plain");
+    expect(plain.warnings.join("\n")).toContain("Backed up existing agent");
+    expect(await readFile(existingPath, "utf8")).toContain("Custom agent plain");
+  });
+
+  it("puts config and .env inside an explicit --data-dir when --config is omitted", async () => {
+    const dir = await tempDir();
+    const dataDir = join(dir, "qq-root");
+    const result = await runSetup({
+      dataDir,
+      ownerQq: "12345678",
+      projects: [{ id: "demo", path: dir }],
+      agent: "default",
+      yes: true,
+      service: false,
+      skipPlugin: true,
+      skipDoctor: true,
+      env: {
+        ...process.env,
+        HOME: dir,
+        XDG_CONFIG_HOME: join(dir, "xdg-config"),
+        XDG_DATA_HOME: join(dir, "xdg-data"),
+      },
+      output: () => undefined,
+    });
+    expect(result.configPath).toBe(join(dataDir, "config.yaml"));
+    expect(result.envPath).toBe(join(dataDir, ".env"));
+    expect(result.openCodeConfigDir).toBe(join(dataDir, "opencode"));
+    expect((await stat(join(dataDir, "config.yaml"))).isFile()).toBe(true);
+    expect((await stat(join(dataDir, ".env"))).isFile()).toBe(true);
+    const summary = formatSetupSummary(result).join("\n");
+    expect(summary).toContain(result.openCodeConfigDir);
+    expect(summary).toContain("OPENCODE_CONFIG_DIR=");
+    expect(summary).toContain("opencode serve --hostname 127.0.0.1 --port 4098");
+  });
+
+  it("accepts explicit OpenCode profile and port options and installs plugin there", async () => {
+    const dir = await tempDir();
+    const profile = join(dir, "custom-profile");
+    const result = await runSetup({
+      configPath: join(dir, "config.yaml"),
+      dataDir: join(dir, "data"),
+      openCodeConfigDir: profile,
+      openCodePort: 4198,
+      ownerQq: "12345678",
+      projects: [{ id: "demo", path: dir }],
+      agent: "qq-code",
+      yes: true,
+      service: false,
+      skipPlugin: false,
+      skipDoctor: true,
+      env: {
+        ...process.env,
+        HOME: dir,
+        XDG_CONFIG_HOME: join(dir, "xdg-config"),
+        XDG_DATA_HOME: join(dir, "xdg-data"),
+      },
+      output: () => undefined,
+    });
+    expect(result.openCodeConfigDir).toBe(profile);
+    expect(result.openCodeUrl).toBe("http://127.0.0.1:4198");
+    expect(result.agentPath).toBe(join(profile, "agents", "qq-code.md"));
+    expect(result.pluginPath).toBe(join(profile, "plugins", "opencode-qq-plugin.ts"));
+    expect(result.bridgeConfigPath).toBe(join(profile, "qq-bridge.json"));
+    expect(formatSetupSummary(result).join("\n")).toContain("--port 4198");
+    const env = parseEnvFile(await readFile(result.envPath, "utf8"));
+    const loaded = await loadConfig(result.configPath, {
+      checkPaths: true,
+      env: { ...process.env, ...env },
+    });
+    expect(loaded.config.opencode.config_dir).toBe(profile);
+    expect(loaded.config.opencode.service.base_url).toBe("http://127.0.0.1:4198");
+  });
+
+  it("prompts for the OpenCode profile directory in interactive setup", async () => {
+    const dir = await tempDir();
+    const profile = join(dir, "interactive-profile");
+    const result = await runSetup({
+      configPath: join(dir, "config.yaml"),
+      dataDir: join(dir, "data"),
+      ownerQq: "12345678",
+      projects: [{ id: "demo", path: dir }],
+      napcat: "skip",
+      agent: "default",
+      adminPassword: "custom-admin-password",
+      service: false,
+      prompt: promptStub({
+        ask: async (question, defaultValue = "") =>
+          question.startsWith("OpenCode config directory") ? profile : defaultValue,
+      }),
+      skipPlugin: true,
+      skipDoctor: true,
+      env: {
+        ...process.env,
+        XDG_CONFIG_HOME: join(dir, "xdg"),
+        XDG_DATA_HOME: join(dir, "xdg-data"),
+      },
+      output: () => undefined,
+    });
+    expect(result.openCodeConfigDir).toBe(profile);
+    const env = parseEnvFile(await readFile(result.envPath, "utf8"));
+    const loaded = await loadConfig(result.configPath, {
+      checkPaths: true,
+      env: { ...process.env, ...env },
+    });
+    expect(loaded.config.opencode.config_dir).toBe(profile);
   });
 
   it("creates a missing project directory", async () => {
@@ -371,7 +695,7 @@ describe("setup wizard", () => {
   it("refuses to overwrite an existing config without --force", async () => {
     const dir = await tempDir();
     const configPath = join(dir, "config.yaml");
-    await writeFile(configPath, "version: 2\n");
+    await writeFile(configPath, "version: 3\n");
     await expect(
       runSetup({
         configPath,
@@ -389,7 +713,7 @@ describe("setup wizard", () => {
 
   it("backs up an existing config when --force is used", async () => {
     const { dir, configPath } = await runTempSetup();
-    await writeFile(configPath, "version: 2\n# old\n");
+    await writeFile(configPath, "version: 3\n# old\n");
     const result = await runSetup({
       configPath,
       dataDir: join(dir, "data"),
@@ -453,6 +777,7 @@ describe("setup wizard", () => {
       managed_by: "roleplay",
       agent: "qq-code",
     });
+    expect(loaded.config.projects.roleplay).not.toHaveProperty("model");
     expect(loaded.config.plugins.roleplay?.path).toContain("packages/roleplay");
     expect(loaded.config.plugins.roleplay?.options).toMatchObject({
       project_id: "roleplay",
@@ -466,6 +791,16 @@ describe("setup wizard", () => {
     const doctor = await runRoleplayDoctor({ configPath });
     expect(doctor.checks.find((check) => check.id === "project")?.ok).toBe(true);
     expect(doctor.checks.find((check) => check.id === "personas_path")?.ok).toBe(true);
+  });
+
+  it("roleplay doctor resolves the Agent check from opencode.config_dir", async () => {
+    const { configPath, dataDir } = await runTempSetup({ agent: "qq-code" });
+    const doctor = await runRoleplayDoctor({ configPath });
+    const agentCheck = doctor.checks.find((check) => check.id === "agent");
+    expect(agentCheck).toMatchObject({
+      ok: true,
+      detail: join(dataDir, "opencode", "agents", "qq-code.md"),
+    });
   });
 
   it("keeps an empty allowed_roots list non-restrictive when adding roleplay", async () => {
@@ -497,7 +832,6 @@ describe("setup wizard", () => {
     projects.custom = {
       path: customPath,
       agent: null,
-      model: null,
     };
     await writeFile(configPath, `${stringify(doc)}# keep-this-comment\n`, "utf8");
 
@@ -542,6 +876,59 @@ describe("setup wizard", () => {
     expect(env.NAPCAT_ACCESS_TOKEN).toBe("new-token");
   });
 
+  it("writes napcat data_dir and webui_url when setting up NapCat with Docker", async () => {
+    const dir = await tempDir();
+    const configPath = join(dir, "config.yaml");
+    const dataDir = join(dir, "data");
+    const runner = {
+      async run(command: string, args: string[]) {
+        if (command === "docker" && args[0] === "compose" && args[1] === "version") {
+          return { stdout: "Docker Compose version v2", stderr: "" };
+        }
+        if (command === "docker" && args[0] === "ps") {
+          return { stdout: "", stderr: "" };
+        }
+        if (args.includes("up")) {
+          await mkdir(join(dataDir, "napcat", "config"), { recursive: true });
+          await writeFile(join(dataDir, "napcat", "config", "napcat.json"), "{}");
+          await writeFile(join(dataDir, "napcat", "config", "onebot11.json"), "{}\n");
+        }
+        return { stdout: "", stderr: "" };
+      },
+    };
+    const result = await runSetup({
+      configPath,
+      dataDir,
+      ownerQq: "12345678",
+      projects: [{ id: "demo", path: dir }],
+      napcat: "docker",
+      wsPort: 3001,
+      webuiPort: 6200,
+      agent: "default",
+      yes: true,
+      service: false,
+      skipPlugin: true,
+      skipDoctor: true,
+      runner,
+      sleep: async () => undefined,
+      portAvailable: async () => true,
+      output: () => undefined,
+    });
+    expect(result.napcatMode).toBe("docker");
+    expect(result.napcatStarted).toBe(true);
+    const env = parseEnvFile(await readFile(result.envPath, "utf8"));
+    const loaded = await loadConfig(configPath, {
+      checkPaths: false,
+      env: { ...process.env, ...env },
+    });
+    expect(loaded.config.napcat).toEqual({
+      data_dir: join(dataDir, "napcat"),
+      webui_url: "http://127.0.0.1:6200",
+    });
+    const compose = await readFile(join(dirname(configPath), "napcat-compose.yaml"), "utf8");
+    expect(compose).toContain(`${join(dataDir, "napcat", "cache")}:/app/napcat/cache`);
+  });
+
   it("defaults to the existing NapCat when .env already has a connection", async () => {
     const dir = await tempDir();
     await writeFile(
@@ -556,13 +943,14 @@ describe("setup wizard", () => {
       ownerQq: "12345678",
       projects: [{ id: "demo", path: dir }],
       agent: "default",
+      service: false,
       prompt: promptStub({
         select: (async <T extends string>(
-          _question: string,
+          question: string,
           options: Array<{ value: T; label: string }>,
           defaultIndex = 0,
         ) => {
-          choices = options.map((option) => option.label);
+          if (question === "NapCat setup:") choices = options.map((option) => option.label);
           return options[defaultIndex]?.value ?? options[0]?.value;
         }) as Prompt["select"],
         password: async () => "",
@@ -582,6 +970,42 @@ describe("setup wizard", () => {
     const summary = formatSetupSummary(result).join("\n");
     expect(summary).toContain("pnpm start");
     expect(summary).toContain(`opencode-qq start --config ${result.configPath}`);
+    expect(summary).toContain(`opencode-qq service install --config ${result.configPath}`);
+  });
+
+  it("installs the systemd bridge service when requested and reports it in the summary", async () => {
+    let installerInput: { configPath: string; unitDir?: string } | null = null;
+    const { result } = await runTempSetup({
+      service: true,
+      serviceInstaller: async ({ configPath, unitDir }) => {
+        installerInput = { configPath, ...(unitDir !== undefined ? { unitDir } : {}) };
+        return {
+          unitPath: join(dirname(configPath), "systemd", "user", "opencode-qq.service"),
+          warnings: ["linger not enabled"],
+        };
+      },
+    });
+    expect(installerInput?.configPath).toBe(result.configPath);
+    expect(result.serviceInstalled).toBe(true);
+    expect(result.serviceUnitPath).toContain("opencode-qq.service");
+    expect(result.warnings).toContain("linger not enabled");
+    const summary = formatSetupSummary(result).join("\n");
+    expect(summary).toContain("systemd user service installed and started");
+    expect(summary).toContain(result.serviceUnitPath ?? "");
+  });
+
+  it("continues setup with a warning when systemd service installation fails", async () => {
+    const { result } = await runTempSetup({
+      service: true,
+      serviceInstaller: async () => {
+        throw new Error("systemctl --user unavailable");
+      },
+    });
+    expect(result.serviceInstalled).toBe(false);
+    expect(result.serviceUnitPath).toBeNull();
+    expect(result.warnings.join("\n")).toContain("systemctl --user unavailable");
+    const summary = formatSetupSummary(result).join("\n");
+    expect(summary).toContain("opencode-qq service install");
   });
 
   it("detects a valid and an invalid NapCat access token", async () => {
@@ -629,6 +1053,7 @@ describe("setup wizard", () => {
       napcatUrl: "ws://127.0.0.1:3001",
       napcatToken: "unavailable-token",
       agent: "default",
+      service: false,
       prompt: promptStub({
         password: async () => passwords(),
         confirm: async () => {
@@ -666,6 +1091,7 @@ describe("setup wizard", () => {
       projects: [{ id: "demo", path: dir }],
       napcat: "existing",
       agent: "default",
+      service: false,
       prompt: promptStub({
         ask: async (_question, defaultValue = "") => answers() || defaultValue,
         password: async () => answers(),

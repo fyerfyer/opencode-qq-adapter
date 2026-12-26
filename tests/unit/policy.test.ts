@@ -5,7 +5,7 @@ import type { IncomingMessage } from "../../src/domain/message.js";
 import { PolicyEngine } from "../../src/policy/engine.js";
 
 const config = configSchema.parse({
-  version: 2,
+  version: 3,
   onebot: { url: "ws://127.0.0.1:3001", access_token: "token" },
   default_project: "blog",
   users: {

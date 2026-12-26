@@ -15,7 +15,6 @@ export interface ConversationRow {
   session_id: string | null;
   actor_qq: number | null;
   agent: string | null;
-  model: string | null;
   created_at: number;
   last_active_at: number;
 }
@@ -104,7 +103,6 @@ export function mapConversation(row: ConversationRow): ConversationRecord {
     sessionId: row.session_id,
     actorQq: row.actor_qq,
     agent: row.agent,
-    model: row.model,
     createdAt: row.created_at,
     lastActiveAt: row.last_active_at,
   };

@@ -40,8 +40,12 @@ export class OpenCodeResourceService {
   readonly #skill: OpenCodeSkillAdapter;
 
   constructor(options: OpenCodeResourceServiceOptions = {}) {
-    const env = options.env ?? process.env;
-    this.#configDir = resolve(options.configDir ?? resolveOpenCodeConfigDir(env));
+    this.#configDir = resolve(
+      resolveOpenCodeConfigDir({
+        env: options.env ?? process.env,
+        ...(options.configDir !== undefined ? { configDir: options.configDir } : {}),
+      }),
+    );
     this.#configFile = new OpenCodeConfigFileStore(this.#configDir);
     this.#mcp = new OpenCodeMcpAdapter(this.#configFile);
     this.#skill = new OpenCodeSkillAdapter(this.#configDir, this.#configFile);

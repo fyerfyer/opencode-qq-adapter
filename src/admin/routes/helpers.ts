@@ -5,8 +5,8 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { z } from "zod";
 import type { AppConfig } from "../../config/schema.js";
 import type { AdminSessionRecord } from "../../domain/admin.js";
+import type { AdminService } from "../admin-service.js";
 import { AdminError } from "../errors.js";
-import type { AdminService } from "../service.js";
 
 export const SESSION_COOKIE = "opencode_qq_admin";
 

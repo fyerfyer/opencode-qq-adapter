@@ -57,7 +57,7 @@ export class RunExecutor {
     this.#logger = logger;
     this.#hooks = hooks;
     this.#mutex = options.directoryMutex ?? new KeyedMutex();
-    this.#sessions = new SessionResolver({ config, store, agent, sender, logger });
+    this.#sessions = new SessionResolver({ config, store, agent, sender });
     this.#prompts = new PromptRunner({ agent, logger });
     this.#progress = new ProgressReporter({ config, sender, logger });
     this.#delivery = new ReplyDelivery({ sender, logger });
@@ -203,12 +203,7 @@ export class RunExecutor {
         active.message.userId,
       );
       if (conversation.sessionId === null) {
-        this.#store.conversations.setSession(
-          chatKey,
-          sessionId,
-          conversation.agent,
-          conversation.model,
-        );
+        this.#store.conversations.setSession(chatKey, sessionId, conversation.agent);
       }
       state.phases.sessionMs = Date.now() - state.phaseStart;
       state.phaseStart = Date.now();
@@ -255,12 +250,7 @@ export class RunExecutor {
     const sessionId = session.id;
     this.#recorder.setSession(active, sessionId);
     if (conversation.sessionId === null) {
-      this.#store.conversations.setSession(
-        chatKey,
-        sessionId,
-        conversation.agent,
-        conversation.model,
-      );
+      this.#store.conversations.setSession(chatKey, sessionId, conversation.agent);
     }
     this.#hooks.bindSession(sessionId, active);
     this.#hooks.onSession?.(active, {
@@ -340,7 +330,6 @@ export class RunExecutor {
         chatKey,
         sessionId,
         state.storedSessionAgent ?? stored?.agent ?? null,
-        stored?.model ?? null,
       );
       this.#logger.info(
         {

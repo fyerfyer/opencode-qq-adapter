@@ -135,3 +135,127 @@ test("usage shows today's data, date range trend and filters", async ({ page }) 
   await page.getByRole("option", { name: "成员 20000" }).click();
   await expect(page.getByRole("cell", { name: "20000", exact: true }).first()).toBeVisible();
 });
+
+test("projects pick a live OpenCode agent and agents page lists live agents", async ({ page }) => {
+  await login(page);
+  await page.goto("/admin/projects");
+
+  await page.getByRole("button", { name: "编辑项目 demo" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("combobox", { name: "项目 Agent" })).toBeVisible();
+  await expect(dialog.getByLabel("默认 model")).toHaveCount(0);
+  await dialog.getByRole("combobox", { name: "项目 Agent" }).click();
+  await expect(page.getByRole("option", { name: "继承默认 Agent" })).toBeVisible();
+  await page.getByRole("option", { name: "Build（build）" }).click();
+  await dialog.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.getByText("项目配置已保存").first()).toBeVisible();
+  await expect(page.getByRole("row", { name: /demo/ }).first()).toContainText("build");
+
+  await page.getByRole("button", { name: "编辑项目 demo" }).click();
+  const revertDialog = page.getByRole("dialog");
+  await revertDialog.getByRole("combobox", { name: "项目 Agent" }).click();
+  await page.getByRole("option", { name: "继承默认 Agent" }).click();
+  await revertDialog.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.getByText("项目配置已保存").first()).toBeVisible();
+  await expect(page.getByRole("row", { name: /demo/ }).first()).toContainText("继承默认");
+
+  await page.goto("/admin/agents");
+  await expect(page.getByText("OpenCode 实时 Agents")).toBeVisible();
+  await expect(page.getByText("Build", { exact: false }).first()).toBeVisible();
+});
+
+const NAPCAT_WEBUI_URL = "http://127.0.0.1:6099/webui?token=fixture-napcat-token";
+
+async function mockNapCatLogin(page: Page, loginOk: boolean): Promise<void> {
+  await page.route("**/admin/api/napcat/login", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        configured: true,
+        configuredReason: null,
+        webuiUrl: NAPCAT_WEBUI_URL,
+        tokenAvailable: true,
+        loginOk,
+        connected: true,
+        selfId: loginOk ? 123456789 : 10000,
+        qrcodeAvailable: true,
+        qrcodeVersion: "fixture-v1",
+        qrcodeUpdatedAt: Date.now(),
+      }),
+    });
+  });
+}
+
+test("dashboard shows NapCat login QR card with token URL and open link", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await mockNapCatLogin(page, false);
+  await login(page);
+  await page.goto("/admin");
+
+  await expect(page.getByText("NapCat 登录", { exact: true })).toBeVisible();
+  const qr = page.getByRole("img", { name: "NapCat 登录二维码" });
+  await expect(qr).toBeVisible();
+  await expect(qr).toHaveAttribute("src", /\/admin\/api\/napcat\/qrcode\?v=/);
+  await expect(page.getByText("需要扫码登录")).toBeVisible();
+
+  const expectedUrl = NAPCAT_WEBUI_URL;
+  const urlInput = page.getByLabel("NapCat WebUI 地址");
+  await expect(urlInput).toHaveValue(expectedUrl);
+  const openLink = page.getByRole("link", { name: "打开 NapCat WebUI" });
+  await expect(openLink).toHaveAttribute("href", expectedUrl);
+  await expect(openLink).toHaveAttribute("target", "_blank");
+  await expect(openLink).toHaveAttribute("rel", /noopener/);
+  await expect(openLink).toHaveAttribute("rel", /noreferrer/);
+
+  await page.getByRole("button", { name: "复制地址" }).click();
+  await expect(page.getByText("已复制 NapCat WebUI 地址").first()).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(expectedUrl);
+});
+
+test("settings connections shows the compact NapCat login entry", async ({ page }) => {
+  await mockNapCatLogin(page, false);
+  await login(page);
+  await page.goto("/admin/settings?tab=connections");
+
+  await expect(page.getByText("NapCat 登录", { exact: true })).toBeVisible();
+  await expect(page.getByRole("img", { name: "NapCat 登录二维码" })).toBeVisible();
+  await expect(page.getByLabel("NapCat WebUI 地址")).toHaveValue(NAPCAT_WEBUI_URL);
+});
+
+test("dashboard NapCat card folds the QR after QQ login", async ({ page }) => {
+  await mockNapCatLogin(page, true);
+  await login(page);
+  await page.goto("/admin");
+
+  await expect(page.getByText("QQ 已登录", { exact: true })).toBeVisible();
+  await expect(page.getByText("QQ 123456789")).toBeVisible();
+  await expect(page.getByRole("img", { name: "NapCat 登录二维码" })).toHaveCount(0);
+  await page.getByRole("button", { name: "显示登录二维码" }).click();
+  await expect(page.getByRole("img", { name: "NapCat 登录二维码" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "打开 NapCat WebUI" })).toBeVisible();
+});
+
+test("agents page creates and deletes a custom agent with confirmation", async ({ page }) => {
+  await login(page);
+  await page.goto("/admin/agents");
+  await expect(page.getByText(/profile:/)).toBeVisible();
+  await expect(page.getByText(/agents:/)).toBeVisible();
+
+  await page.getByRole("button", { name: "新建" }).click();
+  const createDialog = page.getByRole("dialog");
+  await createDialog.getByLabel("文件名").fill("temp-delete-agent.md");
+  await createDialog.getByRole("button", { name: "创建" }).click();
+  await expect(page.getByText(/Agent 已创建/).first()).toBeVisible();
+  await expect(page.getByText("temp-delete-agent.md").first()).toBeVisible();
+
+  await page.getByRole("button", { name: "删除", exact: true }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm.getByText(/删除 Agent temp-delete-agent\.md/)).toBeVisible();
+  await confirm.getByRole("button", { name: "确认删除" }).click();
+  await expect(page.getByText(/Agent 已删除/).first()).toBeVisible();
+  await expect(page.getByText("temp-delete-agent.md")).toHaveCount(0);
+});

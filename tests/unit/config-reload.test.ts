@@ -146,15 +146,20 @@ describe("config hot reload", () => {
     expect(current.groups["30001"]?.enabled).toBe(true);
   });
 
-  it("applies non-service OpenCode fields and flags service changes", async () => {
+  it("applies non-service OpenCode fields and flags service/config_dir changes", async () => {
     const { current, next } = await configs();
     const oldBaseUrl = current.opencode.service.base_url;
-    next.opencode.default_model = "fake/model-b";
+    const oldConfigDir = current.opencode.config_dir;
+    next.opencode.default_agent = "other-agent";
     next.opencode.service.base_url = "http://127.0.0.1:9999";
+    next.opencode.config_dir = "/tmp/other-opencode-profile";
     const result = applyHotConfig(current, next);
-    expect(result.applied).toContain("opencode.default_model");
+    expect(result.applied).toContain("opencode.default_agent");
     expect(result.restartRequired).toContain("opencode.service");
-    expect(current.opencode.default_model).toBe("fake/model-b");
+    expect(result.restartRequired).toContain("opencode.config_dir");
+    expect(result.applied).not.toContain("opencode.config_dir");
+    expect(current.opencode.default_agent).toBe("other-agent");
     expect(current.opencode.service.base_url).toBe(oldBaseUrl);
+    expect(current.opencode.config_dir).toBe(oldConfigDir);
   });
 });

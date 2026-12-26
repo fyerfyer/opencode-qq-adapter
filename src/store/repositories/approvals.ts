@@ -115,5 +115,11 @@ export function createApprovalsRepository(db: Database.Database): StorePort["app
       values.push(id);
       db.prepare(`UPDATE approvals SET ${assignments.join(", ")} WHERE id = ?`).run(...values);
     },
+    prune: (before: number): number => {
+      const result = db
+        .prepare("DELETE FROM approvals WHERE status != 'pending' AND requested_at < ?")
+        .run(before);
+      return result.changes;
+    },
   };
 }

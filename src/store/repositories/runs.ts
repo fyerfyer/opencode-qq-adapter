@@ -89,7 +89,8 @@ export function createRunsRepository(db: Database.Database): StorePort["runs"] {
     finish: (id, finish: RunFinish) => {
       db.prepare(
         `UPDATE runs
-         SET status = ?, finished_at = ?, stop_reason = ?, error = ?, usage_json = ?
+         SET status = ?, finished_at = ?, stop_reason = ?, error = ?, usage_json = ?,
+             payload_json = NULL
          WHERE id = ?`,
       ).run(
         finish.status,
@@ -143,6 +144,16 @@ export function createRunsRepository(db: Database.Database): StorePort["runs"] {
         )
         .all(status) as RunRow[];
       return rows.map(mapRun);
+    },
+    prune: (before: number): number => {
+      const result = db
+        .prepare(
+          `DELETE FROM runs
+           WHERE status IN ('completed', 'failed', 'interrupted', 'cancelled', 'rejected')
+             AND COALESCE(finished_at, started_at) < ?`,
+        )
+        .run(before);
+      return result.changes;
     },
   };
 }

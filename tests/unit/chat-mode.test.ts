@@ -11,7 +11,7 @@ async function configSource(root: string, chat: string): Promise<string> {
   await writeFile(
     path,
     `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: token

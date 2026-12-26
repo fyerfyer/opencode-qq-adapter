@@ -115,7 +115,6 @@ export function toPluginConversation(
     projectId: conversation.projectId,
     sessionId: conversation.sessionId,
     agent: conversation.agent,
-    model: conversation.model,
   };
 }
 

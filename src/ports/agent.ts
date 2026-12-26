@@ -12,7 +12,6 @@ export interface AgentSessionInput {
   directory: string;
   title?: string;
   agent?: string | null;
-  model?: string | null;
 }
 
 export interface AgentSession {
@@ -84,7 +83,7 @@ export interface AgentModelCapabilities {
 }
 
 export interface AgentModel {
-  /** `provider/modelID`, suitable for `!model`. */
+  /** `provider/modelID`, suitable for agent frontmatter models. */
   id: string;
   providerID: string;
   modelID: string;

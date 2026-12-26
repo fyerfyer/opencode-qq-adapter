@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
+import type { AdminService } from "../admin-service.js";
 import { AdminError } from "../errors.js";
-import type { AdminService } from "../service.js";
 import {
   type AdminEnv,
   dayKey,

@@ -10,7 +10,7 @@ export interface PreferenceResult {
   reason?: string;
 }
 
-/** Model, agent and session preference mutations for one conversation. */
+/** Agent and session preference mutations for one conversation. */
 export class ConversationPreferences {
   readonly #config: AppConfig;
   readonly #store: StorePort;
@@ -35,30 +35,6 @@ export class ConversationPreferences {
     this.#scheduler = options.scheduler;
   }
 
-  async setModel(chatKey: string, model: string): Promise<PreferenceResult> {
-    const guard = this.#guard(chatKey);
-    if (guard !== null) return guard;
-    const conversation = this.#store.conversations.get(chatKey);
-    if (conversation === null) {
-      return { ok: false, reason: "还没有选择项目，请先发送 !use <项目>。" };
-    }
-    if (conversation.sessionId !== null) {
-      try {
-        await this.#agent.switchModel(conversation.sessionId, model);
-      } catch (error) {
-        return { ok: false, reason: `切换模型失败：${describeError(error)}` };
-      }
-    }
-    this.#store.conversations.setSession(
-      chatKey,
-      conversation.sessionId,
-      conversation.agent,
-      model,
-    );
-    this.#logger.info({ chatKey, model }, "Conversation model changed");
-    return { ok: true };
-  }
-
   async setAgent(chatKey: string, agent: string): Promise<PreferenceResult> {
     const guard = this.#guard(chatKey);
     if (guard !== null) return guard;
@@ -72,21 +48,14 @@ export class ConversationPreferences {
       } catch (error) {
         return { ok: false, reason: `切换 agent 失败：${describeError(error)}` };
       }
-      if (conversation.model === null) {
-        await this.#applyAgentModelToSession(
-          chatKey,
-          conversation.projectId,
-          conversation.sessionId,
-          agent,
-        );
-      }
+      await this.#applyAgentModelToSession(
+        chatKey,
+        conversation.projectId,
+        conversation.sessionId,
+        agent,
+      );
     }
-    this.#store.conversations.setSession(
-      chatKey,
-      conversation.sessionId,
-      agent,
-      conversation.model,
-    );
+    this.#store.conversations.setSession(chatKey, conversation.sessionId, agent);
     this.#logger.info({ chatKey, agent }, "Conversation agent changed");
     return { ok: true };
   }
@@ -99,10 +68,10 @@ export class ConversationPreferences {
       return { ok: false, reason: "还没有选择项目，请先发送 !use <项目>。" };
     }
     const agent = session.agent ?? conversation.agent;
-    if (conversation.model === null && agent !== null) {
+    if (agent !== null) {
       await this.#applyAgentModelToSession(chatKey, conversation.projectId, session.id, agent);
     }
-    this.#store.conversations.setSession(chatKey, session.id, agent, conversation.model);
+    this.#store.conversations.setSession(chatKey, session.id, agent);
     this.#logger.info({ chatKey, sessionId: session.id }, "Conversation switched");
     return { ok: true };
   }
@@ -113,7 +82,7 @@ export class ConversationPreferences {
   ): Promise<{ updated: number; failed: number; warnings: string[] }> {
     const defaultAgent = this.#config.opencode.default_agent;
     const targets = this.#store.conversations.list().filter((conversation) => {
-      if (conversation.sessionId === null || conversation.model !== null) return false;
+      if (conversation.sessionId === null) return false;
       if (conversation.agent === agentId) return true;
       if (conversation.agent !== null) return false;
       const projectAgent = this.#config.projects[conversation.projectId]?.agent ?? null;

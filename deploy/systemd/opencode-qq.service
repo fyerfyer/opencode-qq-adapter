@@ -1,20 +1,24 @@
 [Unit]
 Description=OpenCode QQ Adapter
-After=network-online.target opencode.service
-Wants=network-online.target opencode.service
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple
+# Adjust these example paths to match your checkout and Node installation.
 WorkingDirectory=%h/Projects/opencode-qq-adapter
-EnvironmentFile=%h/Projects/opencode-qq-adapter/.env
+Environment=NODE_ENV=production
+Environment=PATH=%h/.nvm/versions/node/v22.19.0/bin:%h/.local/bin:%h/.opencode/bin:/usr/local/bin:/usr/bin:/bin
+# Match opencode.config_dir in config.yaml (generated setup uses the isolated QQ profile).
+Environment=OPENCODE_CONFIG_DIR=%h/.local/share/opencode-qq/opencode
+# Optional secrets such as NAPCAT_ACCESS_TOKEN; the leading "-" ignores a missing file.
+EnvironmentFile=-%h/Projects/opencode-qq-adapter/.env
 # Use the production build; run `pnpm build` before enabling this unit.
-ExecStart=%h/.nvm/versions/node/v22.19.0/bin/node %h/Projects/opencode-qq-adapter/dist/main.js start --config config/config.yaml
-Restart=always
+ExecStart=%h/.nvm/versions/node/v22.19.0/bin/node %h/Projects/opencode-qq-adapter/dist/main.js start --config %h/Projects/opencode-qq-adapter/config/config.yaml
+Restart=on-failure
 RestartSec=5
-# Keep the process alive through the user manager after logout.
-# Also run: loginctl enable-linger $USER
-KillSignal=SIGTERM
 TimeoutStopSec=20
+KillSignal=SIGTERM
 NoNewPrivileges=true
 PrivateTmp=true
 

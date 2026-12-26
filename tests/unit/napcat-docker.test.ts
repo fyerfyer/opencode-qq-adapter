@@ -71,6 +71,7 @@ describe("NapCat Docker setup", () => {
     expect(compose).toContain("127.0.0.1:3001:3001");
     expect(compose).toContain("127.0.0.1:6099:6099");
     expect(compose).toContain("/var/lib/opencode-qq/napcat/config:/app/napcat/config");
+    expect(compose).toContain("/var/lib/opencode-qq/napcat/cache:/app/napcat/cache");
   });
 
   it("generates an OneBot config with the bridge token", () => {

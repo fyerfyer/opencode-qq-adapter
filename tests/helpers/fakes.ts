@@ -109,7 +109,7 @@ export class FakeAgent implements AgentPort {
       id: `ses_fake_${++sessionSequence}`,
       title: input.title ?? null,
       agent: input.agent ?? null,
-      model: input.model ?? null,
+      model: null,
       projectId: "fake",
       created: Date.now(),
       updated: Date.now(),
@@ -499,7 +499,7 @@ export function makeTestConfig(options: {
   chat?: boolean;
 }): AppConfig {
   return configSchema.parse({
-    version: 2,
+    version: 3,
     onebot: {
       url: "ws://127.0.0.1:3001",
       access_token: "test-token",

@@ -18,14 +18,26 @@ async function setup() {
 }
 
 describe("OpenCodeResourceService", () => {
-  it("resolves OPENCODE_CONFIG_DIR before the default config root", () => {
-    expect(resolveOpenCodeConfigDir({ OPENCODE_CONFIG_DIR: "/tmp/qq-profile" }, "/home/user")).toBe(
-      "/tmp/qq-profile",
+  it("resolves config_dir before OPENCODE_CONFIG_DIR and the default config root", () => {
+    expect(
+      resolveOpenCodeConfigDir({
+        configDir: "/tmp/configured-qq-profile",
+        env: { OPENCODE_CONFIG_DIR: "/tmp/qq-profile" },
+        home: "/home/user",
+      }),
+    ).toBe("/tmp/configured-qq-profile");
+    expect(
+      resolveOpenCodeConfigDir({
+        env: { OPENCODE_CONFIG_DIR: "/tmp/qq-profile" },
+        home: "/home/user",
+      }),
+    ).toBe("/tmp/qq-profile");
+    expect(
+      resolveOpenCodeConfigDir({ env: { XDG_CONFIG_HOME: "/tmp/xdg" }, home: "/home/user" }),
+    ).toBe("/tmp/xdg/opencode");
+    expect(resolveOpenCodeConfigDir({ env: {}, home: "/home/user" })).toBe(
+      "/home/user/.config/opencode",
     );
-    expect(resolveOpenCodeConfigDir({ XDG_CONFIG_HOME: "/tmp/xdg" }, "/home/user")).toBe(
-      "/tmp/xdg/opencode",
-    );
-    expect(resolveOpenCodeConfigDir({}, "/home/user")).toBe("/home/user/.config/opencode");
   });
 
   it("manages local and remote MCP servers while preserving JSONC comments", async () => {
@@ -193,6 +205,10 @@ describe("OpenCodeResourceService", () => {
     });
 
     const deleted = await service.deleteSkill("demo-skill");
+    expect(deleted.backup).not.toBeNull();
+    expect(await readFile(join(deleted.backup ?? "", "SKILL.md"), "utf8")).toContain(
+      "Follow the demo steps.",
+    );
     expect(deleted.resources.skills.installed).toEqual([]);
     await expect(service.deleteSkill("demo-skill")).rejects.toMatchObject({
       code: "skill_not_found",

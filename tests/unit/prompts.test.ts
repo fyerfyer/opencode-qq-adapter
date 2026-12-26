@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -100,6 +100,30 @@ describe("AgentFileAdapter ownership", () => {
     const saved = await store.setModel("plain.md", "fake/model-b");
     expect(saved.content.startsWith("---\nmodel: fake/model-b\n---\n\n")).toBe(true);
     expect(saved.content).toContain("Plain body");
+  });
+
+  it("deletes agent files only after backing them up and protects plugin-managed files", async () => {
+    const { root, store } = await setup();
+    await writeFile(join(root, "mine.md"), "my prompt\n", "utf8");
+    const deleted = await store.delete("mine.md");
+    expect(deleted.name).toBe("mine.md");
+    expect(deleted.backup).not.toBeNull();
+    expect(await readFile(deleted.backup ?? "", "utf8")).toBe("my prompt\n");
+    await expect(store.read("mine.md")).rejects.toMatchObject({ code: "prompt_not_found" });
+    await expect(store.delete("mine.md")).rejects.toMatchObject({ code: "prompt_not_found" });
+
+    await writeFile(
+      join(root, "qq-rp.md"),
+      "---\n# managed by @opencode-qq/roleplay; version: 0.4.0\n---\n\nRP\n",
+      "utf8",
+    );
+    await expect(store.delete("qq-rp.md")).rejects.toMatchObject({ code: "prompt_managed" });
+    const forced = await store.delete("qq-rp.md", { override: true });
+    expect(forced.backup).not.toBeNull();
+    await expect(store.read("qq-rp.md")).rejects.toMatchObject({ code: "prompt_not_found" });
+    await expect(store.delete("../evil.md")).rejects.toMatchObject({
+      code: "invalid_prompt_name",
+    });
   });
 
   it("requires override to change the model of a plugin-managed agent", async () => {

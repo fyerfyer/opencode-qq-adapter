@@ -73,8 +73,9 @@ export async function parseConfigSource(
     ]);
   }
 
+  const migrated = migrateConfigVersion(raw);
   const missingEnv = new Set<string>();
-  const expanded = expandEnv(raw, options.env ?? process.env, missingEnv, "");
+  const expanded = expandEnv(migrated.value, options.env ?? process.env, missingEnv, "");
   if (missingEnv.size > 0) {
     throw new ConfigError(
       "env",
@@ -93,13 +94,59 @@ export async function parseConfigSource(
   }
 
   const baseDir = options.baseDir ? resolve(options.baseDir) : dirname(absolutePath);
-  const warnings = await resolveAndValidate(parsed.data, baseDir, options.checkPaths ?? false);
+  const warnings = [
+    ...migrated.warnings,
+    ...(await resolveAndValidate(parsed.data, baseDir, options.checkPaths ?? false)),
+  ];
   return {
     config: parsed.data,
     path: absolutePath,
     baseDir,
     warnings,
   };
+}
+
+/**
+ * Explicit V2 -> V3 migration. Old model/project-model fields and OpenCode
+ * `ensure` service settings were removed in favor of Agent frontmatter models
+ * and an externally managed OpenCode service. Each dropped field produces a
+ * warning instead of silently disappearing.
+ */
+function migrateConfigVersion(raw: unknown): { value: unknown; warnings: string[] } {
+  const warnings: string[] = [];
+  if (!isRecord(raw) || raw.version !== 2) return { value: raw, warnings };
+  const document = structuredClone(raw) as Record<string, unknown>;
+  document.version = 3;
+  warnings.push("配置版本 2 已迁移到版本 3。");
+
+  const removeField = (container: unknown, key: string, label: string): void => {
+    if (!isRecord(container) || !Object.hasOwn(container, key)) return;
+    delete container[key];
+    warnings.push(`${label} 已移除（配置 v3），已忽略。`);
+  };
+
+  if (isRecord(document.projects)) {
+    for (const [projectId, project] of Object.entries(document.projects)) {
+      removeField(project, "model", `projects.${projectId}.model`);
+    }
+  }
+  removeField(document.chat, "model", "chat.model");
+  if (isRecord(document.opencode)) {
+    removeField(document.opencode, "default_model", "opencode.default_model");
+    if (isRecord(document.opencode.service)) {
+      removeField(document.opencode.service, "command", "opencode.service.command");
+      removeField(
+        document.opencode.service,
+        "manage_lifecycle",
+        "opencode.service.manage_lifecycle",
+      );
+      if (document.opencode.service.mode === "ensure") {
+        document.opencode.service.mode = "external";
+        warnings.push('opencode.service.mode "ensure" 已移除（配置 v3），已迁移为 "external"。');
+      }
+    }
+  }
+  return { value: document, warnings };
 }
 
 function expandEnv(
@@ -135,6 +182,7 @@ const NULLABLE_SECTIONS = new Set([
   "server",
   "onebot",
   "reconnect",
+  "napcat",
   "opencode",
   "service",
   "security",
@@ -188,6 +236,12 @@ async function resolveAndValidate(
   config.storage.database_path = resolvePath(baseDir, config.storage.database_path);
   config.storage.inbox_dir = resolvePath(baseDir, config.storage.inbox_dir);
   config.storage.plugins_dir = resolvePath(baseDir, config.storage.plugins_dir);
+  if (config.napcat.data_dir !== null) {
+    config.napcat.data_dir = resolvePath(baseDir, config.napcat.data_dir);
+  }
+  if (config.opencode.config_dir !== null) {
+    config.opencode.config_dir = resolvePath(baseDir, config.opencode.config_dir);
+  }
   config.security.allowed_roots = config.security.allowed_roots.map((root) =>
     resolvePath(baseDir, root),
   );
@@ -237,28 +291,12 @@ async function resolveAndValidate(
         );
       }
     }
-    if (project.agent === null && config.opencode.default_agent === null) {
-      // Falling back to the OpenCode default agent is supported; this is not an error.
-    }
-    if (project.model !== null && !isModelRef(project.model)) {
-      errors.push(
-        `projects.${id}.model must look like 'provider/model' or 'provider/model#variant'`,
-      );
-    }
     if (checkPaths) {
       const pathError = await verifyDirectory(project.path);
       if (pathError) errors.push(`projects.${id}.path: ${pathError}`);
     }
   }
 
-  if (config.opencode.default_model !== null && !isModelRef(config.opencode.default_model)) {
-    errors.push(
-      "opencode.default_model must look like 'provider/model' or 'provider/model#variant'",
-    );
-  }
-  if (config.chat.model !== null && !isModelRef(config.chat.model)) {
-    errors.push("chat.model must look like 'provider/model' or 'provider/model#variant'");
-  }
   if (
     config.opencode.service.version !== null &&
     semver.validRange(config.opencode.service.version) === null
@@ -282,8 +320,10 @@ async function resolveAndValidate(
   if (config.server.internal_token === "") {
     warnings.push("server.internal_token is empty; plugin callback endpoints are disabled");
   }
-  if (config.opencode.service.mode === "external" && config.opencode.service.base_url === null) {
-    // Discovery is the intended default for local OpenCode installs.
+  if (config.opencode.config_dir !== null && config.opencode.service.mode === "external") {
+    warnings.push(
+      "opencode.config_dir 已设置但 opencode.service.mode 为 external；外部发现的 OpenCode 服务可能使用默认 profile，建议使用独立端口并配置 mode: off + base_url。",
+    );
   }
   if (Object.keys(config.users).length === 0) {
     warnings.push("No users configured. Every QQ message will be ignored until users are added.");
@@ -335,21 +375,10 @@ async function verifyPluginPath(path: string): Promise<string | undefined> {
   }
 }
 
-function isModelRef(value: string): boolean {
-  const withoutVariant = value.split("#", 1)[0] ?? value;
-  const slash = withoutVariant.indexOf("/");
-  return slash > 0 && slash < withoutVariant.length - 1;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-export function projectModels(
-  config: AppConfig,
-  project: ProjectConfig,
-): {
-  agent: string | null;
-  model: string | null;
-} {
-  return {
-    agent: project.agent ?? config.opencode.default_agent,
-    model: project.model ?? config.opencode.default_model,
-  };
+export function projectAgent(config: AppConfig, project: ProjectConfig): string | null {
+  return project.agent ?? config.opencode.default_agent;
 }

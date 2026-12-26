@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { Command } from "commander";
@@ -24,8 +25,10 @@ import {
   serviceDoctor,
   serviceStatusText,
   showLogs,
+  uninstallService,
 } from "./systemd/commands.js";
 import { planServiceInstall } from "./systemd/plan.js";
+import { BRIDGE_UNIT } from "./systemd/units.js";
 import { VERSION } from "./version.js";
 
 export async function runCli(argv: string[]): Promise<void> {
@@ -39,9 +42,30 @@ export async function runCli(argv: string[]): Promise<void> {
     .command("setup")
     .description("Create a first-run config and optionally start NapCat with Docker")
     .option("-c, --config <path>", "configuration file")
-    .option("--data-dir <path>", "data directory")
+    .option(
+      "--data-dir <path>",
+      "root data directory (database, plugins, chat, OpenCode profile; also config/.env when --config is omitted)",
+    )
+    .option(
+      "--opencode-config-dir <path>",
+      "dedicated OpenCode profile directory (default: <data-dir>/opencode)",
+    )
+    .option(
+      "--opencode-port <port>",
+      "port for the dedicated QQ OpenCode service (default: 4098)",
+      parsePort,
+      4098,
+    )
     .option("--owner-qq <qq>", "owner QQ number")
-    .option("--project <id=path>", "project, repeatable", collectProject, [] as string[])
+    .option("--project <id=path>", "project, repeatable", collectValue, [] as string[])
+    .option(
+      "--project-agent <id=agent>",
+      "per-project OpenCode agent ID (or 'default'), repeatable",
+      collectValue,
+      [] as string[],
+    )
+    .option("--service", "install and start the systemd user bridge service after setup")
+    .option("--skip-service", "do not install or start the systemd user bridge service")
     .option("--napcat <mode>", "docker | existing | skip")
     .option(
       "--agent <id>",
@@ -62,12 +86,21 @@ export async function runCli(argv: string[]): Promise<void> {
     .option("--skip-doctor", "skip generated config validation", false)
     .action(async (options: SetupCliOptions) => {
       try {
+        if (options.service === true && options.skipService === true) {
+          throw new SetupError("invalid", "--service and --skip-service cannot be used together.");
+        }
         const projects = parseProjects(options.project);
+        const projectAgents = parseProjectAgents(options.projectAgent, projects);
+        const service =
+          options.service === true ? true : options.skipService === true ? false : undefined;
         const result = await runSetup({
           configPath: options.config,
           dataDir: options.dataDir,
+          openCodeConfigDir: options.opencodeConfigDir,
+          openCodePort: options.opencodePort,
           ownerQq: options.ownerQq,
           projects,
+          ...(Object.keys(projectAgents).length > 0 ? { projectAgents } : {}),
           napcat: parseNapCatMode(options.napcat),
           agent: options.agent,
           napcatUrl: options.napcatUrl,
@@ -80,6 +113,7 @@ export async function runCli(argv: string[]): Promise<void> {
           reconfigure: options.reconfigure,
           skipPlugin: options.skipPlugin,
           skipDoctor: options.skipDoctor,
+          ...(service !== undefined ? { service } : {}),
           output: (line) => console.log(line),
         });
         for (const warning of result.warnings) console.warn(`warning: ${warning}`);
@@ -241,34 +275,41 @@ export async function runCli(argv: string[]): Promise<void> {
 
   const serviceCommand = program
     .command("service")
-    .description("Manage systemd user services (opencode + opencode-qq)");
+    .description("Manage the bridge systemd user service (opencode-qq.service)");
   serviceCommand
     .command("install")
-    .description("Write/enable systemd user units and start the bridge")
+    .description("Write/enable the bridge systemd user unit and start it")
     .option("-c, --config <path>", "configuration file")
     .option("--unit-dir <path>", "systemd user unit directory")
-    .option("--no-start", "write and enable units without starting them")
+    .option("--no-start", "write and enable the unit without starting it")
     .option("--no-linger", "skip loginctl enable-linger")
     .action(
       async (options: { config?: string; unitDir?: string; start?: boolean; linger?: boolean }) => {
         const configPath = prepareConfig(options.config);
         const loaded = await loadOrReport(configPath, { checkPaths: false });
         if (loaded === null) return;
+        let plan: ReturnType<typeof planServiceInstall>;
         try {
-          const plan = planServiceInstall({
+          plan = planServiceInstall({
             config: loaded.config,
             configPath,
             ...(options.unitDir !== undefined ? { unitDir: options.unitDir } : {}),
           });
+        } catch (error) {
+          console.error(error instanceof Error ? error.message : String(error));
+          process.exitCode = 1;
+          return;
+        }
+        try {
           const result = await installService({
             plan,
             ...(options.start !== undefined ? { start: options.start } : {}),
             ...(options.linger === false ? { enableLinger: false } : {}),
           });
-          console.log(`Installed ${plan.opencodeUnitPath}`);
           console.log(`Installed ${plan.bridgeUnitPath}`);
           console.log(`Node: ${plan.nodePath}`);
-          console.log(`OpenCode: ${plan.opencodePath} ${plan.opencodeArgs.join(" ")}`);
+          console.log(`Health: ${plan.healthUrl}`);
+          if (plan.configDir !== null) console.log(`OpenCode config dir: ${plan.configDir}`);
           console.log(
             `Linger: ${result.lingerEnabled ? "enabled" : "not enabled (check warning)"}`,
           );
@@ -277,13 +318,34 @@ export async function runCli(argv: string[]): Promise<void> {
           console.log("Next: opencode-qq service status");
         } catch (error) {
           console.error(error instanceof Error ? error.message : String(error));
+          printServiceJournalTail();
           process.exitCode = 1;
         }
       },
     );
   serviceCommand
+    .command("uninstall")
+    .description("Stop/disable and remove the bridge systemd user unit (keeps config and data)")
+    .option("--unit-dir <path>", "systemd user unit directory")
+    .action(async (options: { unitDir?: string }) => {
+      try {
+        const result = await uninstallService({
+          ...(options.unitDir !== undefined ? { unitDir: options.unitDir } : {}),
+        });
+        console.log(
+          result.removed
+            ? `Removed ${result.unitPath}`
+            : `No unit file found at ${result.unitPath}`,
+        );
+        console.log("Configuration and data were kept.");
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : String(error));
+        process.exitCode = 1;
+      }
+    });
+  serviceCommand
     .command("status")
-    .description("Show systemd user service status")
+    .description("Show bridge systemd user service status")
     .action(async () => {
       try {
         const result = await serviceStatusText();
@@ -296,7 +358,7 @@ export async function runCli(argv: string[]): Promise<void> {
     });
   serviceCommand
     .command("logs")
-    .description("Show logs from the bridge and OpenCode user services")
+    .description("Show logs from the bridge user service")
     .option("-n, --lines <lines>", "number of lines", "100")
     .option("-f, --follow", "follow log output", false)
     .action(async (options: { lines: string; follow: boolean }) => {
@@ -317,13 +379,10 @@ export async function runCli(argv: string[]): Promise<void> {
   serviceCommand
     .command("restart")
     .description("Restart the bridge service")
-    .option("--opencode", "also restart the OpenCode service", false)
-    .action(async (options: { opencode: boolean }) => {
+    .action(async () => {
       try {
-        await restartService({ includeOpenCode: options.opencode });
-        console.log(
-          `Restarted ${options.opencode ? "opencode.service + " : ""}opencode-qq.service`,
-        );
+        await restartService();
+        console.log(`Restarted ${BRIDGE_UNIT}`);
       } catch (error) {
         console.error(error instanceof Error ? error.message : String(error));
         process.exitCode = 1;
@@ -377,8 +436,13 @@ export async function runCli(argv: string[]): Promise<void> {
 interface SetupCliOptions {
   config?: string;
   dataDir?: string;
+  opencodeConfigDir?: string;
+  opencodePort: number;
   ownerQq?: string;
   project: string[];
+  projectAgent: string[];
+  service?: boolean;
+  skipService?: boolean;
   napcat?: string;
   agent?: string;
   napcatUrl?: string;
@@ -393,8 +457,39 @@ interface SetupCliOptions {
   skipDoctor: boolean;
 }
 
-function collectProject(value: string, previous: string[]): string[] {
+function collectValue(value: string, previous: string[]): string[] {
   return [...previous, value];
+}
+
+function parseProjectAgents(
+  values: string[],
+  projects: Array<{ id: string; path: string }> | undefined,
+): Record<string, string> {
+  if (values.length === 0) return {};
+  const projectIds = new Set((projects ?? []).map((project) => project.id));
+  const result: Record<string, string> = {};
+  for (const value of values) {
+    const separator = value.indexOf("=");
+    if (separator <= 0 || separator === value.length - 1) {
+      throw new SetupError(
+        "invalid",
+        `Invalid --project-agent '${value}'; expected <project-id>=<agent-id> or <project-id>=default.`,
+      );
+    }
+    const projectId = value.slice(0, separator).trim();
+    const rawAgent = value.slice(separator + 1).trim();
+    if (!projectIds.has(projectId)) {
+      throw new SetupError(
+        "invalid",
+        `--project-agent references unknown project '${projectId}'; pass it with --project <id=path>.`,
+      );
+    }
+    if (rawAgent.length === 0) {
+      throw new SetupError("invalid", `--project-agent '${value}' has an empty agent ID.`);
+    }
+    result[projectId] = rawAgent;
+  }
+  return result;
 }
 
 function parseProjects(values: string[]): Array<{ id: string; path: string }> | undefined {
@@ -564,6 +659,18 @@ async function doctor(configPath: string): Promise<void> {
   await onebot.stop();
 
   process.exitCode = failed ? 1 : 0;
+}
+
+function printServiceJournalTail(): void {
+  const result = spawnSync("journalctl", ["--user", "-u", BRIDGE_UNIT, "-n", "30", "--no-pager"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (result.error) return;
+  const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
+  if (output.length === 0) return;
+  console.error(`--- journalctl --user -u ${BRIDGE_UNIT} -n 30 --no-pager ---`);
+  console.error(output);
 }
 
 function delay(ms: number): Promise<void> {

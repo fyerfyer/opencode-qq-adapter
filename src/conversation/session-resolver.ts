@@ -1,5 +1,4 @@
-import type { Logger } from "pino";
-import { projectModels } from "../config/loader.js";
+import { projectAgent } from "../config/loader.js";
 import type { AppConfig } from "../config/schema.js";
 import type { ConversationRecord } from "../domain/conversation.js";
 import type { IncomingMessage } from "../domain/message.js";
@@ -31,20 +30,17 @@ export class SessionResolver {
   readonly #store: StorePort;
   readonly #agent: AgentPort;
   readonly #sender: MessageSender;
-  readonly #logger: Logger;
 
   constructor(options: {
     config: AppConfig;
     store: StorePort;
     agent: AgentPort;
     sender: MessageSender;
-    logger: Logger;
   }) {
     this.#config = options.config;
     this.#store = options.store;
     this.#agent = options.agent;
     this.#sender = options.sender;
-    this.#logger = options.logger;
   }
 
   ensureConversation(chatKey: string, projectId: string, actorQq: number): ConversationRecord {
@@ -66,7 +62,6 @@ export class SessionResolver {
       sessionId: null,
       actorQq,
       agent: null,
-      model: null,
       createdAt: existing?.createdAt ?? now,
       lastActiveAt: now,
     };
@@ -106,37 +101,13 @@ export class SessionResolver {
     if (project === undefined) {
       throw new Error(`Project '${conversation.projectId}' no longer exists`);
     }
-    const resolved = projectModels(this.#config, project);
-    const agent = conversation.agent ?? resolved.agent;
-    const explicitModel = conversation.model;
-    let model = explicitModel;
-    if (model === null) {
-      // Agent frontmatter wins over project/global defaults. When the agent
-      // declares a model, omit the explicit model so OpenCode applies it.
-      const agentModel = await this.#agentModel(agent, directory);
-      model = agentModel === null ? resolved.model : null;
-    }
+    const agent = conversation.agent ?? projectAgent(this.#config, project);
     const session = await this.#agent.createSession({
       directory,
       title: bridgeSessionTitle(conversation.chatKey, conversation.projectId),
       agent,
-      model,
     });
-    this.#store.conversations.setSession(conversation.chatKey, session.id, agent, explicitModel);
+    this.#store.conversations.setSession(conversation.chatKey, session.id, agent);
     return session;
-  }
-
-  async #agentModel(agentId: string | null, directory: string): Promise<string | null> {
-    if (agentId === null) return null;
-    try {
-      const agents = await this.#agent.listAgents(directory);
-      return agents.find((entry) => entry.id === agentId)?.model ?? null;
-    } catch (error) {
-      this.#logger.warn(
-        { err: error, agent: agentId, directory },
-        "Failed to read OpenCode agents; falling back to configured model",
-      );
-      return null;
-    }
   }
 }

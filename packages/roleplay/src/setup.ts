@@ -125,7 +125,6 @@ export async function runRoleplaySetup(
     path: personasDir,
     description: "Roleplay personas (internal)",
     agent: typeof existingProject?.agent === "string" ? existingProject.agent : "qq-code",
-    model: null,
     hidden: true,
     managed_by: "roleplay",
   };
@@ -291,11 +290,19 @@ export async function runRoleplayDoctor(
     (typeof opencode.default_agent === "string" && opencode.default_agent.length > 0
       ? opencode.default_agent
       : "qq-code");
+  const configuredDir = text(opencode.config_dir, "");
+  const envDirectory = env.OPENCODE_CONFIG_DIR?.trim() ?? "";
   const configHome =
     env.XDG_CONFIG_HOME && env.XDG_CONFIG_HOME.length > 0
       ? resolve(env.XDG_CONFIG_HOME)
       : join(homedir(), ".config");
-  const agentPath = join(configHome, "opencode", "agents", `${agentId}.md`);
+  const profileDir =
+    configuredDir.length > 0
+      ? resolvePath(dirname(configPath), configuredDir)
+      : envDirectory.length > 0
+        ? resolve(envDirectory)
+        : join(configHome, "opencode");
+  const agentPath = join(profileDir, "agents", `${agentId}.md`);
   checks.push(check("agent", existsSync(agentPath), `Agent ${agentId}`, agentPath));
 
   return { configPath, ok: checks.every((item) => item.ok), checks };

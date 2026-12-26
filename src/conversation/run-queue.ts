@@ -40,16 +40,12 @@ export interface RunPayload {
   message: IncomingMessage;
   rawText: string;
   profile: PluginConversationProfile | null;
-  projectModel?: string | null;
-  projectAgent?: string | null;
 }
 
 export function encodeRunPayload(input: {
   message: IncomingMessage;
   rawText: string;
   profile: PluginConversationProfile | null;
-  projectModel?: string | null;
-  projectAgent?: string | null;
 }): string {
   const message = input.message;
   const sanitized: IncomingMessage = {
@@ -71,8 +67,6 @@ export function encodeRunPayload(input: {
     message: sanitized,
     rawText: input.rawText,
     profile: input.profile,
-    projectModel: input.projectModel ?? null,
-    projectAgent: input.projectAgent ?? null,
   });
 }
 
@@ -93,8 +87,6 @@ export function decodeRunPayload(value: string | null): RunPayload | null {
     message,
     rawText,
     profile,
-    projectModel: typeof parsed.projectModel === "string" ? parsed.projectModel : null,
-    projectAgent: typeof parsed.projectAgent === "string" ? parsed.projectAgent : null,
   };
 }
 

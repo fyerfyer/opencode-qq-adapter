@@ -89,7 +89,6 @@ describe("run recovery", () => {
       directory: config.projects.demo?.path ?? "",
       title: bridgeSessionTitle(chatKey, "demo"),
       agent: "qq-code",
-      model: null,
     });
     const now = Date.now();
     agent.messages.set(session.id, [
@@ -124,7 +123,6 @@ describe("run recovery", () => {
       sessionId: session.id,
       actorQq: 20000,
       agent: "qq-code",
-      model: null,
       createdAt: now - 2,
       lastActiveAt: now - 2,
     });
@@ -186,7 +184,6 @@ describe("run recovery", () => {
       directory: config.projects.demo?.path ?? "",
       title: bridgeSessionTitle(chatKey, "demo"),
       agent: "qq-code",
-      model: null,
     });
     const now = Date.now();
     agent.messages.set(session.id, [
@@ -208,7 +205,6 @@ describe("run recovery", () => {
       sessionId: session.id,
       actorQq: 20000,
       agent: "qq-code",
-      model: null,
       createdAt: now,
       lastActiveAt: now,
     });

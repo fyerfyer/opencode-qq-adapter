@@ -7,7 +7,6 @@ import { buildLogger } from "../../src/observability/logger.js";
 import { OpenCodeAgent } from "../../src/opencode/agent.js";
 
 const enabled = process.env.OPENCODE_VISION_INTEGRATION === "1";
-const model = process.env.OPENCODE_TEST_MODEL ?? "opencode-go/deepseek-v4.1-flash";
 
 // 96x96 solid red PNG generated with ImageMagick.
 const RED_PNG = Buffer.from(
@@ -21,11 +20,10 @@ describe.skipIf(!enabled)("OpenCode vision integration", () => {
     const imagePath = join(directory, "red.png");
     await writeFile(imagePath, RED_PNG);
     const config = configSchema.parse({
-      version: 2,
+      version: 3,
       onebot: { url: "ws://127.0.0.1:3001", access_token: "unused" },
       opencode: {
         service: { mode: "external", version: ">=2.0.0 <3.0.0" },
-        default_model: model,
       },
       storage: { database_path: ":memory:" },
     });
@@ -36,7 +34,6 @@ describe.skipIf(!enabled)("OpenCode vision integration", () => {
       const session = await agent.createSession({
         directory,
         title: "vision",
-        model,
       });
       await agent.prompt({
         sessionId: session.id,

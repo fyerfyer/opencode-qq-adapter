@@ -53,7 +53,7 @@ function messageEvent(text: string): Record<string, unknown> {
 }
 
 describe("QQ management commands", () => {
-  it("switches model/agent for a new session and restores an old session", async () => {
+  it("switches agent for a new session and restores an old session", async () => {
     const { app, agent, onebot, projectPath } = await startApp();
     agent.answer = "ok";
 
@@ -66,11 +66,10 @@ describe("QQ management commands", () => {
 
     onebot.emit(messageEvent("!model fake/model-b"));
     await waitFor(
-      () => onebot.texts().some((text) => text.includes("已切换模型：fake/model-b")),
+      () => onebot.texts().some((text) => text.includes("未知命令：!model")),
       3000,
-      "model switch",
+      "removed model command",
     );
-    expect(app.conversations.getConversation("private:20000")?.model).toBe("fake/model-b");
 
     onebot.emit(messageEvent("!agent build"));
     await waitFor(
@@ -78,10 +77,11 @@ describe("QQ management commands", () => {
       3000,
       "agent switch",
     );
+    expect(app.conversations.getConversation("private:20000")?.agent).toBe("build");
 
     onebot.emit(messageEvent("hello"));
     await waitFor(() => onebot.texts().some((text) => text.includes("ok")), 3000, "answer");
-    expect(agent.sessionInputs[0]?.model).toBe("fake/model-b");
+    expect(agent.sessionInputs[0]).not.toHaveProperty("model");
     expect(agent.sessionInputs[0]?.agent).toBe("build");
 
     const firstSession = app.conversations.getConversation("private:20000")?.sessionId;
@@ -115,6 +115,22 @@ describe("QQ management commands", () => {
       "switch session",
     );
     expect(app.conversations.getConversation("private:20000")?.sessionId).toBe(tuiSession.id);
+  });
+
+  it("still lists available agents with !agent list", async () => {
+    const { onebot } = await startApp();
+    onebot.emit(messageEvent("!use demo"));
+    await waitFor(
+      () => onebot.texts().some((text) => text.includes("已切换到项目")),
+      3000,
+      "project",
+    );
+    onebot.emit(messageEvent("!agent list"));
+    await waitFor(
+      () => onebot.texts().some((text) => text.includes("可用 agent")),
+      3000,
+      "agent list",
+    );
   });
 
   it("tells the user when a prompt is queued behind an active run", async () => {

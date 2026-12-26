@@ -58,6 +58,7 @@ const AGENT_FILE_ERROR_STATUS: Record<string, AdminStatus> = {
   invalid_backup_name: 400,
   backup_not_found: 404,
   write_failed: 500,
+  delete_failed: 500,
 };
 
 const OPENCODE_RESOURCE_ERROR_STATUS: Record<string, AdminStatus> = {
@@ -68,6 +69,7 @@ const OPENCODE_RESOURCE_ERROR_STATUS: Record<string, AdminStatus> = {
   skill_not_found: 404,
   skills_read_failed: 500,
   opencode_config_invalid: 400,
+  opencode_config_read_failed: 500,
   opencode_config_write_invalid: 500,
   opencode_resource_write_failed: 500,
   invalid_mcp_name: 400,

@@ -40,7 +40,6 @@ async function setup() {
     ...demo,
     path: personas,
     agent: "build",
-    model: "fake/model-b",
   };
   config.plugins = {
     "profile-fixture": {
@@ -78,7 +77,7 @@ async function setup() {
 }
 
 describe("ConversationManager roleplay profile", () => {
-  it("runs in the profile directory and uses project agent/model", async () => {
+  it("runs in the profile directory and uses the project agent", async () => {
     const { persona, store, agent, manager } = await setup();
     const message = makeIncomingMessage({ text: "raw hello" });
     const result = await manager.submit(message, "demo");
@@ -88,8 +87,8 @@ describe("ConversationManager roleplay profile", () => {
     expect(agent.sessionInputs[0]).toMatchObject({
       directory: persona,
       agent: "build",
-      model: "fake/model-b",
     });
+    expect(agent.sessionInputs[0]).not.toHaveProperty("model");
     expect(store.conversations.get("private:20000")?.sessionId).toMatch(/^ses_fake_/);
   });
 

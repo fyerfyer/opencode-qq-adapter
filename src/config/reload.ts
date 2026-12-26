@@ -19,6 +19,7 @@ const IN_PLACE_SECTIONS = [
   "notifications",
   "admin",
   "logging",
+  "napcat",
 ] as const;
 const RESTART_SECTIONS = ["onebot", "server", "storage"] as const;
 
@@ -67,7 +68,7 @@ export function applyHotConfig(
   const currentOpenCode = current.opencode as unknown as MutableRecord;
   const nextOpenCode = next.opencode as unknown as MutableRecord;
   for (const [key, value] of Object.entries(nextOpenCode)) {
-    if (key === "service") continue;
+    if (key === "service" || key === "config_dir") continue;
     if (!sameJson(currentOpenCode[key], value)) {
       currentOpenCode[key] = value;
       applied.push(`opencode.${key}`);
@@ -75,6 +76,9 @@ export function applyHotConfig(
   }
   if (!sameJson(current.opencode.service, next.opencode.service)) {
     restartRequired.push("opencode.service");
+  }
+  if (!sameJson(current.opencode.config_dir, next.opencode.config_dir)) {
+    restartRequired.push("opencode.config_dir");
   }
 
   for (const section of RESTART_SECTIONS) {

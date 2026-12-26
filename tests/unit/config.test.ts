@@ -24,7 +24,7 @@ describe("config loader", () => {
     const path = await writeConfig(
       root,
       `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: test-token
@@ -38,12 +38,97 @@ default_project: demo
 `,
     );
     const loaded = await loadConfig(path, { env: {}, checkPaths: true });
+    expect(loaded.config.version).toBe(3);
     expect(loaded.config.projects.demo?.path).toBe(join(root, "project"));
     expect(loaded.config.onebot.url).toBe("ws://127.0.0.1:3001");
     expect(loaded.config.onebot.reconnect.enabled).toBe(true);
     expect(loaded.config.security.max_queued_prompts).toBe(3);
     expect(loaded.config.opencode.service.mode).toBe("external");
+    expect(loaded.config.napcat).toEqual({ data_dir: null, webui_url: null });
     expect(loaded.warnings.some((warning) => warning.includes("self_id"))).toBe(false);
+  });
+
+  it("resolves napcat.data_dir relative to the config file and validates webui_url", async () => {
+    const root = await workspace();
+    const path = await writeConfig(
+      root,
+      `
+version: 3
+onebot:
+  url: ws://127.0.0.1:3001
+  access_token: token
+napcat:
+  data_dir: ./napcat-data
+  webui_url: http://127.0.0.1:6099
+projects:
+  demo:
+    path: ./project
+`,
+    );
+    const loaded = await loadConfig(path, { env: {} });
+    expect(loaded.config.napcat).toEqual({
+      data_dir: join(root, "napcat-data"),
+      webui_url: "http://127.0.0.1:6099",
+    });
+
+    const invalid = await writeConfig(
+      root,
+      `
+version: 3
+onebot:
+  url: ws://127.0.0.1:3001
+  access_token: token
+napcat:
+  webui_url: ws://127.0.0.1:6099
+projects:
+  demo:
+    path: ./project
+`,
+    );
+    await expect(loadConfig(invalid, { env: {} })).rejects.toMatchObject({ code: "schema" });
+  });
+
+  it("resolves opencode.config_dir relative to the config file and warns with external mode", async () => {
+    const root = await workspace();
+    const path = await writeConfig(
+      root,
+      `
+version: 3
+onebot:
+  url: ws://127.0.0.1:3001
+  access_token: token
+opencode:
+  config_dir: ./qq-opencode
+  service:
+    mode: external
+projects:
+  demo:
+    path: ./project
+`,
+    );
+    const loaded = await loadConfig(path, { env: {}, checkPaths: false });
+    expect(loaded.config.opencode.config_dir).toBe(join(root, "qq-opencode"));
+    expect(loaded.warnings.some((warning) => warning.includes("opencode.config_dir"))).toBe(true);
+
+    const defaulted = await loadConfig(
+      await writeConfig(
+        root,
+        `
+version: 3
+onebot:
+  url: ws://127.0.0.1:3001
+  access_token: token
+projects:
+  demo:
+    path: ./project
+`,
+      ),
+      { env: {}, checkPaths: false },
+    );
+    expect(defaulted.config.opencode.config_dir).toBeNull();
+    expect(defaulted.warnings.some((warning) => warning.includes("opencode.config_dir"))).toBe(
+      false,
+    );
   });
 
   it("parses optional triggers with per-scope defaults", async () => {
@@ -51,7 +136,7 @@ default_project: demo
     const path = await writeConfig(
       root,
       `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: token
@@ -87,7 +172,7 @@ projects:
   it("trims and dedupes trigger keywords while rejecting blank keywords", async () => {
     const root = await workspace();
     const base = `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: token
@@ -118,10 +203,101 @@ projects:
   it("parses the checked-in example config without removed fields", async () => {
     const path = fileURLToPath(new URL("../../config/config.example.yaml", import.meta.url));
     const loaded = await loadConfig(path, { env: {}, checkPaths: false });
+    expect(loaded.config.version).toBe(3);
     expect(loaded.config.projects.demo).not.toHaveProperty("workspace");
+    expect(loaded.config.projects.demo).not.toHaveProperty("model");
+    expect(loaded.config.chat).not.toHaveProperty("model");
+    expect(loaded.config.opencode).not.toHaveProperty("default_model");
+    expect(loaded.config.opencode.service).not.toHaveProperty("command");
+    expect(loaded.config.opencode.service).not.toHaveProperty("manage_lifecycle");
+    expect(loaded.config.logging.run_retention_days).toBe(90);
+    expect(loaded.config.logging.approval_retention_days).toBe(30);
     expect(loaded.config.features).toEqual({ images: true, files: true, metrics: false });
     expect(loaded.config.opencode.max_concurrent_runs).toBe(2);
     expect(loaded.warnings.some((warning) => warning.includes("已移除"))).toBe(false);
+  });
+
+  it("migrates v2 configs by dropping removed model and service fields with warnings", async () => {
+    const root = await workspace();
+    const path = await writeConfig(
+      root,
+      `
+version: 2
+onebot:
+  url: ws://127.0.0.1:3001
+  access_token: token
+users:
+  "10001":
+    role: owner
+    projects: ["*"]
+projects:
+  demo:
+    path: ./project
+    agent: qq-code
+    model: fake/model-a
+chat:
+  enabled: true
+  agent: qq-code
+  model: fake/model-b
+opencode:
+  default_agent: qq-code
+  default_model: fake/model-c
+  service:
+    mode: ensure
+    command: ["opencode", "serve", "--service"]
+    manage_lifecycle: true
+`,
+    );
+    const loaded = await loadConfig(path, { env: {}, checkPaths: false });
+    expect(loaded.config.version).toBe(3);
+    expect(loaded.config.projects.demo?.agent).toBe("qq-code");
+    expect(loaded.config.projects.demo).not.toHaveProperty("model");
+    expect(loaded.config.chat.agent).toBe("qq-code");
+    expect(loaded.config.chat).not.toHaveProperty("model");
+    expect(loaded.config.opencode.default_agent).toBe("qq-code");
+    expect(loaded.config.opencode).not.toHaveProperty("default_model");
+    expect(loaded.config.opencode.service).toEqual({
+      mode: "external",
+      base_url: null,
+      username: "",
+      password: "",
+      version: ">=2.0.0 <3.0.0",
+    });
+    const warnings = loaded.warnings.join("\n");
+    expect(warnings).toContain("projects.demo.model");
+    expect(warnings).toContain("chat.model");
+    expect(warnings).toContain("opencode.default_model");
+    expect(warnings).toContain("opencode.service.command");
+    expect(warnings).toContain("opencode.service.manage_lifecycle");
+    expect(warnings).toContain('"ensure"');
+    expect(warnings).toContain("已移除");
+  });
+
+  it("rejects removed model and service fields in v3 configs", async () => {
+    const root = await workspace();
+    const base = `
+version: 3
+onebot:
+  url: ws://127.0.0.1:3001
+  access_token: token
+projects:
+  demo:
+    path: ./project
+`;
+    const cases = [
+      `${base}    model: fake/model-a\n`,
+      `${base}chat:\n  model: fake/model-a\n`,
+      `${base}opencode:\n  default_model: fake/model-a\n`,
+      `${base}opencode:\n  service:\n    command: ["opencode"]\n`,
+      `${base}opencode:\n  service:\n    manage_lifecycle: true\n`,
+      `${base}opencode:\n  service:\n    mode: ensure\n`,
+    ];
+    for (const content of cases) {
+      const path = await writeConfig(root, content);
+      await expect(loadConfig(path, { env: {}, checkPaths: false })).rejects.toMatchObject({
+        code: "schema",
+      });
+    }
   });
 
   it("rejects removed configuration fields instead of migrating them", async () => {
@@ -129,7 +305,7 @@ projects:
     const path = await writeConfig(
       root,
       `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: token
@@ -164,7 +340,7 @@ chat:
     const path = await writeConfig(
       root,
       `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: token
@@ -183,7 +359,7 @@ projects:
     const path = await writeConfig(
       root,
       `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: \${MISSING_ONEBOT_TOKEN}
@@ -208,7 +384,7 @@ projects: {}
     const path = await writeConfig(
       root,
       `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: token
@@ -223,7 +399,7 @@ onebot:
     const path = await writeConfig(
       root,
       `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: token
@@ -245,7 +421,7 @@ features:
     const path = await writeConfig(
       root,
       `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: token
@@ -265,7 +441,7 @@ projects:
     const path = await writeConfig(
       root,
       `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: token
@@ -284,7 +460,7 @@ projects:
     const path = await writeConfig(
       root,
       `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: token
@@ -307,7 +483,7 @@ projects:
     const path = await writeConfig(
       root,
       `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: token
@@ -329,7 +505,7 @@ projects:
     const path = await writeConfig(
       root,
       `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: token
@@ -354,7 +530,7 @@ storage:
   it("rejects malformed plugin entries", async () => {
     const root = await workspace();
     const base = `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: token
@@ -396,7 +572,7 @@ projects:
     const path = await writeConfig(
       root,
       `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: token
@@ -432,7 +608,7 @@ projects:
     const groups = await writeConfig(
       root,
       `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: token
@@ -457,7 +633,7 @@ projects:
     const path = await writeConfig(
       root,
       `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: token
@@ -478,7 +654,7 @@ projects:
     const invalid = await writeConfig(
       root,
       `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: token
@@ -501,7 +677,7 @@ projects:
     const path = await writeConfig(
       root,
       `
-version: 2
+version: 3
 onebot:
   url: ws://127.0.0.1:3001
   access_token: token

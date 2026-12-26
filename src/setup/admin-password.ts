@@ -9,8 +9,6 @@ export interface AdminPasswordPlan {
   action: AdminPasswordAction;
   /** Password to show in the setup summary, or null when the existing one was kept. */
   password: string | null;
-  /** Bootstrap password for `.env`; only new databases need one. */
-  envPassword: string | null;
 }
 
 /**
@@ -39,9 +37,11 @@ export async function resolveAdminPassword(options: {
           : await askNewPassword(options.prompt, options.output);
     if (chosen === null) {
       const generated = generatePassword();
-      return { action: "generated", password: generated, envPassword: generated };
+      await applyAdminPassword(options.databasePath, generated);
+      return { action: "generated", password: generated };
     }
-    return { action: "provided", password: chosen, envPassword: chosen };
+    await applyAdminPassword(options.databasePath, chosen);
+    return { action: "provided", password: chosen };
   }
 
   let update = explicit !== undefined;
@@ -60,11 +60,11 @@ export async function resolveAdminPassword(options: {
       chosen = await askNewPassword(options.prompt, options.output);
     }
   }
-  if (!update) return { action: "unchanged", password: null, envPassword: null };
+  if (!update) return { action: "unchanged", password: null };
 
   const final = chosen ?? generatePassword();
   await applyAdminPassword(options.databasePath, final);
-  return { action: "updated", password: final, envPassword: null };
+  return { action: "updated", password: final };
 }
 
 function validatePassword(password: string): void {

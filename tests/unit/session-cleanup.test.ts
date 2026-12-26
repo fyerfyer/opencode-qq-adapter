@@ -64,7 +64,7 @@ describe("session cleanup", () => {
     const { store, agent, onebot, manager } = await setup();
     const sessionId = await createBridgeSession(manager, onebot);
     expect(agent.sessions.get(sessionId)?.title).toContain("qq:private:20000");
-    store.conversations.setSession("private:20000", sessionId, "review", "fake/model-b");
+    store.conversations.setSession("private:20000", sessionId, "review");
 
     const result = await manager.resetSession("private:20000");
     expect(result.ok).toBe(true);
@@ -73,7 +73,6 @@ describe("session cleanup", () => {
     expect(store.conversations.get("private:20000")).toMatchObject({
       sessionId: null,
       agent: "review",
-      model: "fake/model-b",
     });
   });
 
@@ -83,7 +82,6 @@ describe("session cleanup", () => {
     config.projects.other = {
       path: otherPath,
       agent: null,
-      model: null,
       hidden: false,
     };
     const sessionId = await createBridgeSession(manager, onebot);
@@ -105,7 +103,6 @@ describe("session cleanup", () => {
       sessionId: tui.id,
       actorQq: 20000,
       agent: null,
-      model: null,
       createdAt: 1,
       lastActiveAt: 1,
     });
@@ -149,7 +146,6 @@ describe("session cleanup", () => {
       sessionId: bound.id,
       actorQq: 20000,
       agent: null,
-      model: null,
       createdAt: 1,
       lastActiveAt: 1,
     });

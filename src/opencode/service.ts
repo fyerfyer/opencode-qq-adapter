@@ -17,8 +17,9 @@ interface EndpointInfo {
 type OpenCodeConfig = AppConfig["opencode"];
 
 /**
- * Owns the OpenCode client lifecycle: discovery, optional ensure, version
- * checks, health caching and endpoint invalidation.
+ * Owns the OpenCode client lifecycle: discovery, version checks, health
+ * caching and endpoint invalidation. The bridge never spawns or stops the
+ * OpenCode service; it only connects to an externally managed service.
  */
 export class OpenCodeService {
   readonly #config: OpenCodeConfig;
@@ -53,25 +54,18 @@ export class OpenCodeService {
         throw new AgentUnavailableError("opencode.service.base_url is required when mode is 'off'");
       }
       endpoint = { url, headers: basicAuthHeader(service.username, service.password) };
-    } else if (service.mode === "ensure") {
-      const versionPredicate = this.#versionPredicate();
-      const ensured = await Service.ensure({
-        ...(versionPredicate ? { version: versionPredicate } : {}),
-        command: service.command,
-        onStart: (reason, previousVersion) => {
-          this.#logger.info({ reason, previousVersion }, "Starting OpenCode service");
-        },
-      });
-      endpoint = { url: ensured.url, headers: Service.headers(ensured) };
     } else {
       const versionPredicate = this.#versionPredicate();
       const discovered = await Service.discover(
         versionPredicate ? { version: versionPredicate } : undefined,
       );
       if (discovered === undefined) {
-        throw new AgentUnavailableError(
-          "No compatible OpenCode service was discovered. Start 'opencode serve --service' or configure opencode.service.base_url.",
-        );
+        const configDir = this.#config.config_dir;
+        const hint =
+          configDir !== null
+            ? `Start it with \`OPENCODE_CONFIG_DIR=${configDir} opencode serve --hostname 127.0.0.1 --port 4098\` (or configure opencode.service.mode: off + base_url).`
+            : "Start it with `opencode service start` (or `opencode serve --service`), or configure opencode.service.base_url.";
+        throw new AgentUnavailableError(`OpenCode service is not running. ${hint}`);
       }
       endpoint = { url: discovered.url, headers: Service.headers(discovered) };
     }
@@ -129,11 +123,6 @@ export class OpenCodeService {
 
   async stop(): Promise<void> {
     this.#onClientChanged?.(null);
-    if (this.#config.service.mode === "ensure" && this.#config.service.manage_lifecycle) {
-      await Service.stop().catch((error) => {
-        this.#logger.warn({ err: error }, "Failed to stop managed OpenCode service");
-      });
-    }
     this.#client = null;
     this.#endpoint = null;
     this.#health = null;

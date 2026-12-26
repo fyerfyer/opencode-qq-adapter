@@ -343,7 +343,6 @@ describe("Application + OneBot port contract", () => {
       config.projects.other = {
         path: otherPath,
         agent: null,
-        model: null,
         hidden: false,
       };
       config.users["20000"] = {

@@ -65,13 +65,9 @@ export interface StorePort {
     get(chatKey: string): ConversationRecord | null;
     findBySession(sessionId: string): ConversationRecord | null;
     upsert(record: ConversationRecord): void;
-    setSession(
-      chatKey: string,
-      sessionId: string | null,
-      agent: string | null,
-      model: string | null,
-    ): void;
+    setSession(chatKey: string, sessionId: string | null, agent: string | null): void;
     list(): ConversationRecord[];
+    count(): number;
   };
   runs: {
     create(record: RunRecord): void;
@@ -90,6 +86,8 @@ export interface StorePort {
     listRecent(chatKey: string, limit: number): RunRecord[];
     listRecentAll(limit: number): RunRecord[];
     listByStatus(status: RunStatus): RunRecord[];
+    /** Delete terminal runs older than `before`; returns the deleted count. */
+    prune(before: number): number;
   };
   approvals: {
     create(record: ApprovalRecord): void;
@@ -101,6 +99,8 @@ export interface StorePort {
     listPending(chatKey?: string): ApprovalRecord[];
     listRecent(chatKey: string, limit: number): ApprovalRecord[];
     update(id: string, update: ApprovalUpdate): void;
+    /** Delete non-pending approvals requested before `before`; returns the deleted count. */
+    prune(before: number): number;
   };
   audit: {
     record(entry: AuditEntry): void;

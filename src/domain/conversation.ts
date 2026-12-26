@@ -5,7 +5,6 @@ export interface ConversationRecord {
   /** QQ user that most recently used this conversation. */
   actorQq: number | null;
   agent: string | null;
-  model: string | null;
   createdAt: number;
   lastActiveAt: number;
 }

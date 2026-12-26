@@ -33,7 +33,7 @@ async function startApp(): Promise<Harness> {
   await writeFile(
     configPath,
     stringify({
-      version: 2,
+      version: 3,
       server: { port: 0 },
       onebot: { url: "ws://127.0.0.1:3001", access_token: "test" },
       opencode: { service: { mode: "off", base_url: "http://127.0.0.1:1" } },

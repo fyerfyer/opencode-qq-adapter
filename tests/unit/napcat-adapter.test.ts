@@ -88,7 +88,7 @@ class FakeNapCatClient implements NapCatClientLike {
 }
 
 const config = configSchema.parse({
-  version: 2,
+  version: 3,
   onebot: {
     url: "ws://127.0.0.1:3001",
     access_token: "token",

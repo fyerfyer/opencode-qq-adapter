@@ -45,7 +45,7 @@ function silentLogger() {
 }
 
 function configSource(pluginsBlock = "plugins: {}"): string {
-  return `version: 2
+  return `version: 3
 onebot:
   url: "ws://127.0.0.1:3001"
   access_token: "test"

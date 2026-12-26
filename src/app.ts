@@ -1,6 +1,6 @@
 import type { Logger } from "pino";
+import { AdminService } from "./admin/admin-service.js";
 import type { AdminBootstrap } from "./admin/auth.js";
-import { AdminService } from "./admin/service.js";
 import { ensureChatTarget, materializeChatProject } from "./chat/project.js";
 import { loadConfig } from "./config/loader.js";
 import { envFilesForConfig, loadEnvFiles } from "./config/paths.js";
@@ -293,6 +293,7 @@ export class App {
         logger: this.logger,
         reloadConfig: () => this.reloadConfig(),
         withPluginMaintenance: (task) => this.#withPluginMaintenance(task),
+        onebotStatus: () => this.onebot.status(),
         ...(initialAdminPassword !== undefined && initialAdminPassword.length > 0
           ? { initialPassword: initialAdminPassword }
           : {}),
@@ -314,6 +315,7 @@ export class App {
   async start(): Promise<void> {
     if (this.#started) return;
     this.audit.prune(this.config.logging.audit_retention_days);
+    this.#pruneRetention();
     ensureChatTarget(this.config.chat.enabled ? this.config.chat.path : null);
     const prunedImages = await this.media.cleanupInbox().catch(() => 0);
     if (prunedImages > 0) this.logger.info({ prunedImages }, "Pruned expired inbox images");
@@ -336,6 +338,7 @@ export class App {
     this.#pruneTimer = setInterval(
       () => {
         this.audit.prune(this.config.logging.audit_retention_days);
+        this.#pruneRetention();
         void this.media.cleanupInbox().catch(() => 0);
         void this.conversations.cleanupOrphanSessions().catch((error) => {
           this.logger.warn({ err: error }, "Orphan session sweep failed");
@@ -548,6 +551,17 @@ export class App {
       );
     } else {
       this.logger.info({ url, username: bootstrap.username }, "Admin WebUI is available");
+    }
+  }
+
+  #pruneRetention(now = Date.now()): void {
+    const dayMs = 24 * 60 * 60 * 1000;
+    const prunedRuns = this.store.runs.prune(now - this.config.logging.run_retention_days * dayMs);
+    const prunedApprovals = this.store.approvals.prune(
+      now - this.config.logging.approval_retention_days * dayMs,
+    );
+    if (prunedRuns > 0 || prunedApprovals > 0) {
+      this.logger.info({ prunedRuns, prunedApprovals }, "Pruned expired runs and approvals");
     }
   }
 

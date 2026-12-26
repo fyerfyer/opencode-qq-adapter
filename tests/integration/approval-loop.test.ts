@@ -9,7 +9,6 @@ import { SqliteStore } from "../../src/store/sqlite.js";
 import { FakeOneBot, waitFor } from "../helpers/fakes.js";
 
 const enabled = process.env.OPENCODE_INTEGRATION === "1";
-const model = process.env.OPENCODE_TEST_MODEL ?? "opencode-go/deepseek-v4.1-flash";
 const disposers: Array<() => Promise<void>> = [];
 
 afterEach(async () => {
@@ -36,12 +35,11 @@ describe.skipIf(!enabled)("Approval loop with real OpenCode", () => {
   it("turns a real permission.asked into a QQ approval and completes the run", async () => {
     const projectPath = await mkdtemp(join(tmpdir(), "qq-approval-loop-"));
     const config = configSchema.parse({
-      version: 2,
+      version: 3,
       server: { port: 0 },
       onebot: { url: "ws://127.0.0.1:3001", access_token: "unused", self_id: 10000 },
       opencode: {
         service: { mode: "external", version: ">=2.0.0 <3.0.0" },
-        default_model: model,
       },
       storage: { database_path: ":memory:" },
       default_project: "demo",

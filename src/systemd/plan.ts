@@ -1,9 +1,12 @@
-import { accessSync, constants, existsSync, statSync } from "node:fs";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import semver from "semver";
 import { configHome, defaultEnvPath } from "../config/paths.js";
 import type { AppConfig } from "../config/schema.js";
-import { BRIDGE_UNIT, OPENCODE_UNIT, renderBridgeUnit, renderOpencodeUnit } from "./units.js";
+import { BRIDGE_UNIT, renderBridgeUnit } from "./units.js";
+
+export const MIN_NODE_VERSION = "22.11.0";
 
 export interface ServicePlanOptions {
   config: AppConfig;
@@ -13,29 +16,39 @@ export interface ServicePlanOptions {
   envPath?: string;
   unitDir?: string;
   env?: NodeJS.ProcessEnv;
-  /** Override OpenCode executable resolution (tests). */
-  opencodePath?: string;
-  /** Override the package manager command for rebuild. */
-  pnpmCommand?: string;
 }
 
 export interface ServicePlan {
   packageRoot: string;
   configPath: string;
+  configDir: string | null;
   envPath: string;
+  healthUrl: string;
   nodePath: string;
   entryPath: string;
-  opencodePath: string;
-  opencodeArgs: string[];
   unitDir: string;
-  opencodeUnitPath: string;
   bridgeUnitPath: string;
-  opencodeUnit: string;
   bridgeUnit: string;
   warnings: string[];
 }
 
-const NODE_MAJOR_MIN = 22;
+export function bridgeHealthUrl(config: AppConfig): string {
+  const rawHost = config.server.host;
+  const host =
+    rawHost === "0.0.0.0" || rawHost === "::"
+      ? "127.0.0.1"
+      : rawHost.includes(":") && !rawHost.startsWith("[")
+        ? `[${rawHost}]`
+        : rawHost;
+  return `http://${host}:${config.server.port}${config.server.health_path}`;
+}
+
+export function assertSupportedNodeVersion(version: string = process.versions.node): void {
+  const parsed = semver.coerce(version);
+  if (parsed === null || semver.lt(parsed.version, MIN_NODE_VERSION)) {
+    throw new Error(`Node.js >= 22.11 is required (found ${version})`);
+  }
+}
 
 export function servicePackageRoot(): string {
   return resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -55,10 +68,7 @@ export function planServiceInstall(options: ServicePlanOptions): ServicePlan {
   if (!isAbsolute(nodePath) || !existsSync(nodePath)) {
     throw new Error(`Node executable not found: ${nodePath}`);
   }
-  const nodeMajor = Number(process.versions.node.split(".")[0] ?? 0);
-  if (nodeMajor < NODE_MAJOR_MIN) {
-    throw new Error(`Node.js >= ${NODE_MAJOR_MIN} is required (found ${process.versions.node})`);
-  }
+  assertSupportedNodeVersion();
   if (!existsSync(configPath)) {
     throw new Error(`Configuration file not found: ${configPath}`);
   }
@@ -67,77 +77,34 @@ export function planServiceInstall(options: ServicePlanOptions): ServicePlan {
       `Missing built entry ${entryPath}. Run \`pnpm build\` (source checkout) or reinstall the package first.`,
     );
   }
-  const command = options.config.opencode.service.command;
-  if (command.length === 0) {
-    throw new Error("opencode.service.command must not be empty");
-  }
-  const opencodePath = options.opencodePath ?? resolveExecutable(command[0] ?? "opencode", env);
-  if (opencodePath === null) {
-    throw new Error(
-      `OpenCode executable '${command[0] ?? "opencode"}' not found in PATH. Set opencode.service.command to an absolute path.`,
-    );
-  }
-  const opencodeArgs = command.slice(1);
-  if (opencodeArgs.length === 0) opencodeArgs.push("serve", "--service");
   const unitDir = resolve(options.unitDir ?? defaultUnitDir(env));
-  const configDir = env.OPENCODE_CONFIG_DIR?.trim();
+  const configuredDir = options.config.opencode.config_dir?.trim();
+  const envConfigDir = env.OPENCODE_CONFIG_DIR?.trim();
+  const rawConfigDir = configuredDir || envConfigDir;
+  const configDir = rawConfigDir ? resolve(rawConfigDir) : null;
   const warnings: string[] = [];
   if (!existsSync(envPath)) {
     warnings.push(`Environment file not found (unit uses EnvironmentFile=-): ${envPath}`);
   }
-  const opencodeUnit = renderOpencodeUnit({
-    packageRoot,
-    opencodePath,
-    opencodeArgs,
-    ...(envPath.length > 0 ? { envFile: envPath } : {}),
-    ...(configDir ? { configDir: resolve(configDir) } : {}),
-  });
   const bridgeUnit = renderBridgeUnit({
     packageRoot,
     nodePath,
     entryPath,
     configPath,
     ...(envPath.length > 0 ? { envFile: envPath } : {}),
+    ...(configDir !== null ? { configDir } : {}),
   });
   return {
     packageRoot,
     configPath,
+    configDir,
     envPath,
+    healthUrl: bridgeHealthUrl(options.config),
     nodePath,
     entryPath,
-    opencodePath,
-    opencodeArgs,
     unitDir,
-    opencodeUnitPath: join(unitDir, OPENCODE_UNIT),
     bridgeUnitPath: join(unitDir, BRIDGE_UNIT),
-    opencodeUnit,
     bridgeUnit,
     warnings,
   };
-}
-
-function resolveExecutable(command: string, env: NodeJS.ProcessEnv): string | null {
-  if (isAbsolute(command) || command.includes("/")) {
-    const absolute = resolve(
-      command.startsWith("~/") ? command.replace("~", env.HOME ?? "") : command,
-    );
-    return isExecutable(absolute) ? absolute : null;
-  }
-  const pathEntries = (env.PATH ?? "").split(delimiter).filter(Boolean);
-  const known = [join(env.HOME ?? "", ".opencode", "bin", command)];
-  for (const dir of [...pathEntries, ...known]) {
-    const candidate = join(dir, command);
-    if (isExecutable(candidate)) return candidate;
-  }
-  return null;
-}
-
-function isExecutable(path: string): boolean {
-  try {
-    if (!statSync(path).isFile()) return false;
-    accessSync(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
 }

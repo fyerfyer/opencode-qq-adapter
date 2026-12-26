@@ -88,11 +88,10 @@ describe("ConversationManager", () => {
     });
   });
 
-  it("prefers the selected agent's frontmatter model over project and OpenCode defaults", async () => {
+  it("selects the project agent and never passes a model to OpenCode", async () => {
     const { config, store, agent, manager } = await setup();
     config.projects.demo.agent = "qq-code";
-    config.projects.demo.model = "fake/model-b";
-    config.opencode.default_model = "fake/model-a";
+    config.opencode.default_agent = "default-agent";
     addTestAgent(agent, "qq-code", "fake/model-c");
 
     await manager.submit(makeIncomingMessage({ text: "hello" }), "demo");
@@ -100,47 +99,44 @@ describe("ConversationManager", () => {
     await waitForCompletedRun(manager, "private:20000");
 
     expect(agent.sessionInputs[0]).toMatchObject({ agent: "qq-code" });
-    expect(agent.sessionInputs[0]?.model ?? null).toBeNull();
-    expect(store.conversations.get("private:20000")?.model).toBeNull();
+    expect(agent.sessionInputs[0]).not.toHaveProperty("model");
+    expect(store.conversations.get("private:20000")?.agent).toBe("qq-code");
   });
 
-  it("passes an explicit model override to a new session and stores it", async () => {
+  it("falls back to opencode.default_agent when the project inherits", async () => {
     const { config, store, agent, manager } = await setup();
-    config.projects.demo.agent = "qq-code";
-    config.projects.demo.model = "fake/model-b";
-    addTestAgent(agent, "qq-code", "fake/model-c");
-    expect((await manager.setProject("private:20000", "demo", 20000)).ok).toBe(true);
-    expect((await manager.setModel("private:20000", "fake/model-a")).ok).toBe(true);
+    config.opencode.default_agent = "default-agent";
+    addTestAgent(agent, "default-agent", "fake/model-c");
 
     await manager.submit(makeIncomingMessage({ text: "hello" }), "demo");
     await waitFor(() => agent.sessionInputs.length === 1, 3000, "session creation");
-
-    expect(agent.sessionInputs[0]).toMatchObject({ agent: "qq-code", model: "fake/model-a" });
-    expect(store.conversations.get("private:20000")?.model).toBe("fake/model-a");
-  });
-
-  it("does not overwrite an explicit conversation model with the session model at run completion", async () => {
-    const { store, agent, manager } = await setup();
-    agent.autoComplete = false;
-    expect((await manager.setProject("private:20000", "demo", 20000)).ok).toBe(true);
-    expect((await manager.setModel("private:20000", "fake/model-b")).ok).toBe(true);
-    await manager.submit(makeIncomingMessage({ text: "hello" }), "demo");
-    await waitFor(() => agent.prompts.length === 1, 3000, "prompt");
-
-    const sessionId = store.conversations.get("private:20000")?.sessionId ?? "";
-    const session = agent.sessions.get(sessionId);
-    expect(session).toBeDefined();
-    if (session !== undefined) session.model = "derived/model-x";
-    agent.complete(sessionId);
     await waitForCompletedRun(manager, "private:20000");
 
-    expect(store.conversations.get("private:20000")?.model).toBe("fake/model-b");
+    expect(agent.sessionInputs[0]).toMatchObject({ agent: "default-agent" });
+    expect(agent.sessionInputs[0]).not.toHaveProperty("model");
+    expect(store.conversations.get("private:20000")?.agent).toBe("default-agent");
   });
 
-  it("switches a live session to the new agent's frontmatter model when no explicit model is set", async () => {
+  it("prefers a conversation agent override over the project agent", async () => {
+    const { config, agent, manager } = await setup();
+    config.projects.demo.agent = "qq-code";
+    config.opencode.default_agent = "default-agent";
+    addTestAgent(agent, "qq-code", "fake/model-c");
+    addTestAgent(agent, "review", "fake/model-b");
+    expect((await manager.setProject("private:20000", "demo", 20000)).ok).toBe(true);
+    expect((await manager.setAgent("private:20000", "review")).ok).toBe(true);
+
+    await manager.submit(makeIncomingMessage({ text: "hello" }), "demo");
+    await waitFor(() => agent.sessionInputs.length === 1, 3000, "session creation");
+    await waitForCompletedRun(manager, "private:20000");
+
+    expect(agent.sessionInputs[0]).toMatchObject({ agent: "review" });
+    expect(agent.sessionInputs[0]).not.toHaveProperty("model");
+  });
+
+  it("switches a live session to the new agent's frontmatter model", async () => {
     const { config, store, agent, manager } = await setup();
     config.projects.demo.agent = "qq-code";
-    config.projects.demo.model = "fake/model-b";
     addTestAgent(agent, "qq-code", "fake/model-a");
     await manager.submit(makeIncomingMessage({ text: "hello" }), "demo");
     await waitFor(() => agent.prompts.length === 1, 3000, "prompt");
@@ -154,30 +150,24 @@ describe("ConversationManager", () => {
     expect(agent.switchedModels).toEqual([{ sessionId, model: "fake/model-c" }]);
     expect(store.conversations.get("private:20000")).toMatchObject({
       agent: "review",
-      model: null,
     });
   });
 
-  it("keeps an explicit conversation model when switching agents", async () => {
-    const { config, store, agent, manager } = await setup();
+  it("applies the agent frontmatter model when switching to an existing session", async () => {
+    const { config, agent, manager } = await setup();
     config.projects.demo.agent = "qq-code";
     addTestAgent(agent, "qq-code", "fake/model-a");
-    expect((await manager.setProject("private:20000", "demo", 20000)).ok).toBe(true);
-    expect((await manager.setModel("private:20000", "fake/model-b")).ok).toBe(true);
-    await manager.submit(makeIncomingMessage({ text: "hello" }), "demo");
-    await waitFor(() => agent.prompts.length === 1, 3000, "prompt");
-    await waitForCompletedRun(manager, "private:20000");
-    const sessionId = store.conversations.get("private:20000")?.sessionId;
-
     addTestAgent(agent, "review", "fake/model-c");
-    const result = await manager.setAgent("private:20000", "review");
-    expect(result.ok).toBe(true);
-    expect(agent.switchedAgents).toEqual([{ sessionId, agent: "review" }]);
-    expect(agent.switchedModels).toEqual([]);
-    expect(store.conversations.get("private:20000")).toMatchObject({
+    expect((await manager.setProject("private:20000", "demo", 20000)).ok).toBe(true);
+    const session = await agent.createSession({
+      directory: "/tmp",
+      title: "tui",
       agent: "review",
-      model: "fake/model-b",
     });
+
+    const result = await manager.switchSession("private:20000", session);
+    expect(result.ok).toBe(true);
+    expect(agent.switchedModels).toEqual([{ sessionId: session.id, model: "fake/model-c" }]);
   });
 
   it("interrupts the active run and suppresses the final answer", async () => {
@@ -246,7 +236,7 @@ describe("ConversationManager", () => {
     expect(agent.sessionInputs[0]).not.toHaveProperty("permissions");
   });
 
-  it("applies an agent default model to live sessions without pinning the conversation", async () => {
+  it("applies an agent default model to live sessions whose resolved agent matches", async () => {
     const { config, store, agent, manager } = await setup();
     config.projects.demo.agent = "qq-code";
     await manager.submit(makeIncomingMessage({ text: "hello" }), "demo");
@@ -260,20 +250,18 @@ describe("ConversationManager", () => {
     expect(agent.switchedModels).toEqual([
       { sessionId: conversation?.sessionId, model: "fake/model-b" },
     ]);
-    expect(store.conversations.get("private:20000")?.model).toBeNull();
   });
 
-  it("does not apply an agent default model to a conversation with an explicit model", async () => {
-    const { config, store, agent, manager } = await setup();
+  it("does not apply an agent default model to conversations resolved to another agent", async () => {
+    const { config, agent, manager } = await setup();
     config.projects.demo.agent = "qq-code";
     await manager.submit(makeIncomingMessage({ text: "hello" }), "demo");
     await waitFor(() => manager.status("private:20000").activeRun === null, 3000, "run completion");
-    await manager.setModel("private:20000", "fake/model-a");
-    const sessionId = store.conversations.get("private:20000")?.sessionId;
 
+    expect((await manager.setAgent("private:20000", "review")).ok).toBe(true);
     const result = await manager.applyAgentDefaultModel("qq-code", "fake/model-b");
     expect(result.updated).toBe(0);
-    expect(agent.switchedModels).toEqual([{ sessionId, model: "fake/model-a" }]);
+    expect(agent.switchedModels).toEqual([]);
   });
 
   it("serializes runs from different chats that share a target directory", async () => {

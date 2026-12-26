@@ -33,7 +33,6 @@ export function materializeChatProject(config: AppConfig): void {
     path,
     description: "Project-less Q&A",
     agent: config.chat.agent ?? config.opencode.default_agent,
-    model: config.chat.model ?? config.opencode.default_model,
     hidden: true,
     managed_by: "core",
   };

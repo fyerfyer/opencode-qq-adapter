@@ -102,6 +102,26 @@ test("agent page changes the model and hot-reloads OpenCode", async ({ page }) =
   await expect(select).toContainText("fake/model-b");
 });
 
+test("agent model picker matches space-separated provider search without native select", async ({
+  page,
+}) => {
+  await login(page);
+  await page.goto("/admin/agents");
+  const picker = page.getByRole("combobox", { name: "Agent 默认模型" });
+  await expect(picker).toBeVisible();
+  await picker.click();
+  const listbox = page.getByRole("listbox", { name: "模型列表" });
+  await expect(listbox).toBeVisible();
+  await page.getByRole("textbox", { name: "搜索模型" }).fill("opencode go");
+  await expect(
+    listbox.getByRole("option", { name: /opencode-go\/deepseek-v4\.1-flash/ }),
+  ).toBeVisible();
+  await expect(listbox.getByRole("option", { name: /fake\/model-a/ })).toHaveCount(0);
+  await expect(page.locator("select")).toHaveCount(0);
+  await expect(page.locator("datalist, option")).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Agent 默认模型" })).toBeVisible();
+});
+
 test("plugin options dialog loads the YAML options as JSON", async ({ page }) => {
   await login(page);
   await page.goto("/admin/plugins");

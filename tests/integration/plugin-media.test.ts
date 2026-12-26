@@ -13,7 +13,6 @@ const baseUrl = process.env.OPENCODE_PLUGIN_BASE_URL ?? "http://127.0.0.1:4096";
 const password = process.env.OPENCODE_PLUGIN_PASSWORD ?? "";
 const bridgePort = Number(process.env.OPENCODE_PLUGIN_BRIDGE_PORT ?? "18787");
 const internalToken = process.env.QQ_BRIDGE_INTERNAL_TOKEN ?? "test-internal-token";
-const model = process.env.OPENCODE_TEST_MODEL ?? "opencode-go/deepseek-v4.1-flash";
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=",
@@ -25,7 +24,7 @@ describe.skipIf(!enabled)("OpenCode plugin media integration", () => {
     const projectPath = await mkdtemp(join(tmpdir(), "qq-plugin-e2e-"));
     await writeFile(join(projectPath, "chart.png"), PNG);
     const config = configSchema.parse({
-      version: 2,
+      version: 3,
       server: { host: "127.0.0.1", port: bridgePort, internal_token: internalToken },
       onebot: { url: "ws://127.0.0.1:3001", access_token: "unused" },
       opencode: {
@@ -36,7 +35,6 @@ describe.skipIf(!enabled)("OpenCode plugin media integration", () => {
           password,
           version: ">=2.0.0 <3.0.0",
         },
-        default_model: model,
       },
       storage: { database_path: ":memory:", inbox_dir: join(projectPath, ".inbox") },
       default_project: "demo",
@@ -56,7 +54,6 @@ describe.skipIf(!enabled)("OpenCode plugin media integration", () => {
       const session = await app.agent.createSession({
         directory: projectPath,
         title: "plugin e2e",
-        model,
       });
       store.conversations.upsert({
         chatKey: "private:20000",
@@ -64,7 +61,6 @@ describe.skipIf(!enabled)("OpenCode plugin media integration", () => {
         sessionId: session.id,
         actorQq: 20000,
         agent: null,
-        model,
         createdAt: Date.now(),
         lastActiveAt: Date.now(),
       });
