@@ -83,10 +83,16 @@ describe("Application + OneBot port contract", () => {
     expect(response.status).toBe(200);
     const health = (await response.json()) as {
       status: string;
-      onebot: { connected: boolean; mode: string; loginOk: boolean | null };
+      onebot: {
+        connected: boolean;
+        mode: string;
+        online: boolean | null;
+        loginOk: boolean | null;
+      };
     };
     expect(health.onebot.connected).toBe(true);
     expect(health.onebot.mode).toBe("forward");
+    expect(health.onebot.online).toBe(true);
     expect(health.onebot.loginOk).toBe(true);
     expect(health.status).toBe("ok");
   });
@@ -466,16 +472,72 @@ describe("Application + OneBot port contract", () => {
     );
   });
 
+  it("reports degraded health and alerts the owner when QQ is offline, then recovers", async () => {
+    const { app, onebot } = await startApp(new FakeAgent(), (config) => {
+      config.onebot.login_probe_ms = 20;
+    });
+    onebot.online = false;
+    await waitFor(
+      () => onebot.texts().some((text) => text.includes("NapCat / QQ 登录已离线或失效")),
+      3000,
+      "NapCat offline alert",
+    );
+
+    const offlineResponse = await fetch(`http://127.0.0.1:${app.httpPort}/health`);
+    expect(offlineResponse.status).toBe(200);
+    const offlineHealth = (await offlineResponse.json()) as {
+      status: string;
+      onebot: { connected: boolean; online: boolean | null; loginOk: boolean | null };
+    };
+    expect(offlineHealth.status).toBe("degraded");
+    expect(offlineHealth.onebot).toMatchObject({
+      connected: true,
+      online: false,
+      loginOk: false,
+    });
+
+    const alertTexts = () =>
+      onebot.texts().filter((text) => text.includes("NapCat / QQ 登录已离线或失效"));
+    const firstAlert = alertTexts()[0] ?? "";
+    expect(firstAlert).toContain("QQ 账号已离线");
+    expect(firstAlert).toContain("NapCat WebUI");
+    expect(firstAlert).toContain("重启 NapCat 容器");
+    expect(firstAlert).not.toContain("test-token");
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(alertTexts()).toHaveLength(1);
+
+    onebot.online = true;
+    await waitFor(
+      () => onebot.status().online === true && onebot.status().loginOk === true,
+      3000,
+      "NapCat online recovery",
+    );
+    const onlineResponse = await fetch(`http://127.0.0.1:${app.httpPort}/health`);
+    const onlineHealth = (await onlineResponse.json()) as {
+      status: string;
+      onebot: { online: boolean | null; loginOk: boolean | null };
+    };
+    expect(onlineHealth.status).toBe("ok");
+    expect(onlineHealth.onebot).toMatchObject({ online: true, loginOk: true });
+    expect(alertTexts()).toHaveLength(1);
+  });
+
   it("alerts the owner when NapCat is connected but QQ login is gone", async () => {
-    const { onebot } = await startApp(new FakeAgent(), (config) => {
+    const { app, onebot } = await startApp(new FakeAgent(), (config) => {
       config.onebot.login_probe_ms = 20;
     });
     onebot.loginInfoError = "QQ session expired";
     await waitFor(
-      () => onebot.texts().some((text) => text.includes("NapCat / QQ 登录可能已失效")),
+      () => onebot.texts().some((text) => text.includes("NapCat / QQ 登录已离线或失效")),
       3000,
       "NapCat login alert",
     );
+    const alert = onebot.texts().find((text) => text.includes("NapCat / QQ 登录已离线或失效"));
+    expect(alert).toContain("当前状态：QQ session expired");
+    expect(alert).not.toContain("test-token");
+    const health = await app.health.snapshot();
+    expect(health.status).toBe("degraded");
+    expect(health.onebot).toMatchObject({ online: null, loginOk: false });
   });
 
   it("alerts the owner when a run fails", async () => {

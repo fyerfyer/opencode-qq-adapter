@@ -11,6 +11,7 @@ import { AdminError } from "./errors.js";
 
 export interface ConnectionStatus {
   connected: boolean;
+  online: boolean | null;
   loginOk: boolean | null;
   selfId: number | null;
   lastConnectedAt: number | null;
@@ -100,6 +101,7 @@ export class AdminConnectionService {
           (env?.values.NAPCAT_ACCESS_TOKEN?.trim().length ?? 0) > 0,
         status: {
           connected: status.connected,
+          online: status.online,
           loginOk: status.loginOk,
           selfId: status.selfId,
           lastConnectedAt: status.lastConnectedAt,

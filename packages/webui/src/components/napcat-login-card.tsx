@@ -63,7 +63,8 @@ export function NapCatLoginPanel({
 }: NapCatLoginCardProps) {
   const query = useApiQuery<NapCatLoginSnapshot>(NAPCAT_LOGIN_PATH, {
     enabled: active,
-    intervalMs: (current) => (current?.loginOk === true ? LOGGED_IN_POLL_MS : LOGIN_POLL_MS),
+    intervalMs: (current) =>
+      current?.loginOk === true && current.online !== false ? LOGGED_IN_POLL_MS : LOGIN_POLL_MS,
   });
   const [failedVersion, setFailedVersion] = useState<string | null>(null);
   const { data } = query;
@@ -113,15 +114,18 @@ export function NapCatLoginPanel({
     );
   }
 
-  const loggedIn = data.loginOk === true;
-  const statusTone = loggedIn ? "ok" : data.loginOk === false ? "warn" : "info";
+  const loggedIn = data.loginOk === true && data.online !== false;
+  const offline = data.connected && data.online === false;
+  const statusTone = loggedIn ? "ok" : offline ? "error" : data.loginOk === false ? "warn" : "info";
   const statusLabel = loggedIn
     ? "QQ 已登录"
-    : data.loginOk === false
-      ? "需要扫码登录"
-      : data.connected
-        ? "等待登录状态"
-        : "NapCat 未连接";
+    : offline
+      ? "QQ 已离线"
+      : data.connected && data.loginOk === false
+        ? "需要扫码登录"
+        : data.connected
+          ? "等待登录状态"
+          : "NapCat 未连接";
   const qrcodeReady = data.qrcodeAvailable && data.qrcodeVersion !== null;
   const qrcodeFailed = qrcodeReady && failedVersion === data.qrcodeVersion;
   const qrcodeSrc = qrcodeReady
@@ -160,7 +164,11 @@ export function NapCatLoginPanel({
         >
           <QrCode className="size-8" aria-hidden="true" />
           <span>
-            {qrcodeFailed ? "二维码加载失败，请打开 NapCat WebUI 扫码" : "等待 NapCat 生成二维码…"}
+            {qrcodeFailed
+              ? "二维码加载失败，请打开 NapCat WebUI 扫码"
+              : offline
+                ? "请打开 NapCat WebUI 重新登录或扫码"
+                : "等待 NapCat 生成二维码…"}
           </span>
         </div>
       )}
@@ -222,6 +230,15 @@ export function NapCatLoginPanel({
     <p className="text-xs leading-5 text-muted-foreground">
       QQ 已登录，无需扫码。仍可打开 NapCat WebUI 管理连接。
     </p>
+  ) : offline ? (
+    <Alert variant="destructive">
+      <AlertTriangle />
+      <AlertTitle>QQ 账号已离线</AlertTitle>
+      <AlertDescription className="text-xs leading-5">
+        OneBot 仍连接，但 QQ 账号已离线（可能因主机休眠或风控）。请打开 NapCat WebUI
+        重新登录/扫码，或重启 NapCat 容器后再登录。
+      </AlertDescription>
+    </Alert>
   ) : data.connected ? (
     <p className="text-xs leading-5 text-muted-foreground">
       使用手机 QQ 扫描实时二维码，或打开 NapCat WebUI 完成登录。

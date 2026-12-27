@@ -18,7 +18,7 @@ import { AuditTrail } from "./observability/audit.js";
 import { HealthService } from "./observability/health.js";
 import { buildLogger } from "./observability/logger.js";
 import { OwnerNotifier } from "./observability/notifier.js";
-import { NapCatOneBotAdapter } from "./onebot/napcat.js";
+import { NapCatOneBotAdapter, OneBotError } from "./onebot/napcat.js";
 import { isMessageEvent, type OneBotEvent } from "./onebot/protocol.js";
 import { toIncomingMessage } from "./onebot/segments.js";
 import { OpenCodeAgent } from "./opencode/agent.js";
@@ -577,14 +577,24 @@ export class App {
   async #probeNapCatLogin(): Promise<void> {
     if (!this.onebot.status().connected) return;
     try {
-      await this.onebot.getLoginInfo?.();
+      const info = await this.onebot.getLoginInfo?.();
+      if (info?.online === false || this.onebot.status().online === false) {
+        throw new OneBotError("NapCat reports QQ account offline (get_status().online=false)");
+      }
     } catch (error) {
       this.logger.warn({ err: error }, "NapCat login probe failed");
+      const detail =
+        error instanceof Error
+          ? error.message
+          : error !== null && typeof error === "object" && "message" in error
+            ? String((error as { message: unknown }).message)
+            : String(error);
       void this.notifier.notify(
         [
-          "⚠️ NapCat / QQ 登录可能已失效",
-          "OneBot WebSocket 仍连接，但 get_login_info 失败。",
-          "请在 NapCat WebUI 检查二维码或快速登录；bridge 会继续重连。",
+          "⚠️ NapCat / QQ 登录已离线或失效",
+          "OneBot WebSocket 可能仍连接，但 QQ 账号已离线（常见于主机休眠恢复/风控）。",
+          "请打开 NapCat WebUI 重新登录或扫码，必要时重启 NapCat 容器；bridge 无法自动恢复 QQ 会话。",
+          `当前状态：${detail.slice(0, 500)}`,
         ].join("\n"),
         { key: "napcat-login-lost", ttlMs: 30 * 60 * 1000 },
       );

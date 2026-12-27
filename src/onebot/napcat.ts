@@ -3,6 +3,7 @@ import type { Logger } from "pino";
 import type { AppConfig } from "../config/schema.js";
 import { type ChatRef, type OutgoingSegment, replySegment } from "../domain/chat.js";
 import type {
+  OneBotLoginInfo,
   OneBotMessageInfo,
   OneBotPort,
   OneBotSendResult,
@@ -42,6 +43,7 @@ export interface NapCatClientLike {
    */
   get_msg?(params: { message_id: string | number }): Promise<unknown>;
   get_login_info?(): Promise<{ user_id: number; nickname: string }>;
+  get_status?(): Promise<{ online: boolean; good?: boolean }>;
 }
 
 /** Quote lookup is best-effort and must not delay a user prompt for the full action timeout. */
@@ -78,10 +80,14 @@ export class NapCatOneBotAdapter implements OneBotPort {
   #listeners = new Set<(event: unknown) => void>();
   #connected = false;
   #loginOk: boolean | null = null;
+  #online: boolean | null = null;
   #lastConnectedAt: number | null = null;
   #lastEventAt: number | null = null;
   #lastError: string | null = null;
   #selfId: number | null;
+  /** Invalidates in-flight login probes when a newer connection/heartbeat state arrives. */
+  #stateEpoch = 0;
+  #refreshInFlight: Promise<void> | null = null;
 
   constructor(
     config: OneBotConfig,
@@ -112,6 +118,9 @@ export class NapCatOneBotAdapter implements OneBotPort {
     this.#client = null;
     this.#connected = false;
     this.#loginOk = null;
+    this.#online = null;
+    this.#stateEpoch += 1;
+    this.#refreshInFlight = null;
     if (client !== null) {
       await client.disconnect().catch((error) => {
         this.#logger.warn({ err: error }, "Failed to disconnect NapCat SDK");
@@ -124,6 +133,7 @@ export class NapCatOneBotAdapter implements OneBotPort {
     return {
       mode: "forward",
       connected: this.#connected,
+      online: this.#online,
       loginOk: this.#loginOk,
       selfId: this.#selfId,
       lastEventAt: this.#lastEventAt,
@@ -269,21 +279,9 @@ export class NapCatOneBotAdapter implements OneBotPort {
     }
   }
 
-  async getLoginInfo(): Promise<{ userId: number; nickname: string }> {
+  async getLoginInfo(): Promise<OneBotLoginInfo> {
     const client = this.#requireClient();
-    if (client.get_login_info === undefined) {
-      this.#loginOk = false;
-      throw new OneBotError("NapCat client does not expose get_login_info");
-    }
-    try {
-      const info = await client.get_login_info();
-      this.#loginOk = true;
-      this.#selfId = info.user_id;
-      return { userId: info.user_id, nickname: info.nickname };
-    } catch (error) {
-      this.#loginOk = false;
-      throw error;
-    }
+    return this.#readLogin(client);
   }
 
   #createClient(): NapCatClientLike {
@@ -309,16 +307,22 @@ export class NapCatOneBotAdapter implements OneBotPort {
 
   #attach(client: NapCatClientLike): void {
     client.on("socket.open", () => {
+      this.#stateEpoch += 1;
+      this.#refreshInFlight = null;
       this.#connected = true;
       this.#loginOk = null;
+      this.#online = null;
       this.#lastConnectedAt = Date.now();
       this.#lastError = null;
       this.#logger.info({ url: this.#config.url }, "NapCat websocket connected");
       void this.#refreshLoginInfo(client);
     });
     client.on("socket.close", (context) => {
+      this.#stateEpoch += 1;
+      this.#refreshInFlight = null;
       this.#connected = false;
       this.#loginOk = null;
+      this.#online = null;
       const info = context as { code?: number; reason?: string };
       this.#lastError = `websocket closed (${info.code ?? "?"} ${info.reason ?? ""})`;
       this.#logger.warn(info, "NapCat websocket closed");
@@ -330,6 +334,7 @@ export class NapCatOneBotAdapter implements OneBotPort {
     client.on("message", (context) => this.#emit(context));
     client.on("meta_event.heartbeat", (context) => {
       this.#touch(context);
+      this.#applyHeartbeatStatus(context, client);
       this.#emit(context);
     });
     client.on("meta_event.lifecycle", (context) => {
@@ -340,16 +345,107 @@ export class NapCatOneBotAdapter implements OneBotPort {
     client.on("request", (context) => this.#emit(context));
   }
 
-  async #refreshLoginInfo(client: NapCatClientLike): Promise<void> {
-    if (client.get_login_info === undefined) return;
-    try {
-      const info = await client.get_login_info();
-      this.#loginOk = true;
-      this.#selfId = info.user_id;
-      this.#logger.info({ selfId: info.user_id, nickname: info.nickname }, "NapCat login info");
-    } catch (error) {
+  async #readLogin(client: NapCatClientLike): Promise<OneBotLoginInfo> {
+    if (client.get_login_info === undefined) {
       this.#loginOk = false;
+      this.#online = null;
+      throw new OneBotError("NapCat client does not expose get_login_info");
+    }
+    const epoch = this.#stateEpoch;
+    try {
+      const info = await this.#withTimeout(
+        client.get_login_info(),
+        this.#config.action_timeout_ms,
+        "get_login_info",
+      );
+      const status =
+        client.get_status === undefined
+          ? undefined
+          : await this.#withTimeout(
+              client.get_status(),
+              this.#config.action_timeout_ms,
+              "get_status",
+            );
+      const online = typeof status?.online === "boolean" ? status.online : null;
+      // A heartbeat, socket close or newer connection state superseded this probe.
+      if (epoch !== this.#stateEpoch) {
+        return { userId: info.user_id, nickname: info.nickname, online: this.#online };
+      }
+      const wasOffline = this.#online === false;
+      this.#selfId = info.user_id;
+      this.#online = online;
+      this.#loginOk = online !== false;
+      if (online === false) {
+        if (!wasOffline) {
+          this.#logger.warn({ selfId: info.user_id }, "QQ account is offline");
+        }
+        this.#lastError = "QQ account is offline";
+      } else if (this.#lastError === "QQ account is offline") {
+        this.#lastError = null;
+      }
+      return { userId: info.user_id, nickname: info.nickname, online };
+    } catch (error) {
+      if (epoch === this.#stateEpoch) {
+        this.#loginOk = false;
+        this.#online = null;
+      }
+      throw error;
+    }
+  }
+
+  #refreshLoginInfo(client: NapCatClientLike): Promise<void> {
+    if (client.get_login_info === undefined) return Promise.resolve();
+    if (this.#refreshInFlight !== null) return this.#refreshInFlight;
+    let task: Promise<void>;
+    task = this.#doRefreshLoginInfo(client).finally(() => {
+      if (this.#refreshInFlight === task) this.#refreshInFlight = null;
+    });
+    this.#refreshInFlight = task;
+    return task;
+  }
+
+  async #doRefreshLoginInfo(client: NapCatClientLike): Promise<void> {
+    try {
+      const info = await this.#readLogin(client);
+      if (info.online === false) {
+        this.#logger.warn({ selfId: info.userId }, "NapCat connected but QQ account is offline");
+        return;
+      }
+      this.#logger.info(
+        { selfId: info.userId, nickname: info.nickname, online: info.online },
+        "NapCat login info",
+      );
+    } catch (error) {
       this.#logger.debug({ err: error }, "Could not read NapCat login info");
+    }
+  }
+
+  #applyHeartbeatStatus(context: unknown, client: NapCatClientLike): void {
+    if (context === null || typeof context !== "object") return;
+    const status = (context as { status?: unknown }).status;
+    if (status === null || typeof status !== "object") return;
+    const online = (status as { online?: unknown }).online;
+    if (typeof online !== "boolean") return;
+    const wasOffline = this.#online === false;
+    const stateChanged = this.#online !== online;
+    // A newer offline heartbeat must not be overwritten by an older probe, even when
+    // the previous state was already offline. Same-state online heartbeats keep an
+    // in-flight refresh valid.
+    if (!online || stateChanged) {
+      this.#stateEpoch += 1;
+      this.#refreshInFlight = null;
+    }
+    this.#online = online;
+    if (!online) {
+      this.#loginOk = false;
+      if (!wasOffline) {
+        this.#lastError = "QQ account is offline";
+        this.#logger.warn({ selfId: this.#selfId }, "QQ account is offline (heartbeat)");
+      }
+      return;
+    }
+    if (this.#loginOk !== true) {
+      void this.#refreshLoginInfo(client);
     }
   }
 

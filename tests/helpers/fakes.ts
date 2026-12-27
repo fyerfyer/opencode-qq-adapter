@@ -19,6 +19,7 @@ import type {
   AgentSummary,
 } from "../../src/ports/agent.js";
 import type {
+  OneBotLoginInfo,
   OneBotMessageInfo,
   OneBotPort,
   OneBotSendResult,
@@ -365,8 +366,10 @@ export class FakeOneBot implements OneBotPort {
   getMessageError: string | null = null;
   readonly listeners = new Set<(event: unknown) => void>();
   connected = true;
-  /** Set to override the derived login state; `null` means use `connected`. */
+  /** Set to override the derived login state; `null` uses `connected` and `online`. */
   loginOk: boolean | null = null;
+  /** NapCat get_status().online; `null` simulates clients without get_status. */
+  online: boolean | null = true;
   selfId: number | null = 10000;
   lastEventAt: number | null = Date.now();
   lastError: string | null = null;
@@ -452,20 +455,23 @@ export class FakeOneBot implements OneBotPort {
     });
   }
 
-  async getLoginInfo(): Promise<{ userId: number; nickname: string }> {
+  async getLoginInfo(): Promise<OneBotLoginInfo> {
     if (this.loginInfoError !== null) {
       this.loginOk = false;
+      this.online = null;
       throw new Error(this.loginInfoError);
     }
-    this.loginOk = true;
-    return { userId: this.selfId ?? 0, nickname: "FakeBot" };
+    const online = this.online;
+    this.loginOk = online !== false;
+    return { userId: this.selfId ?? 0, nickname: "FakeBot", online };
   }
 
   status(): OneBotStatus {
     return {
       mode: "forward",
       connected: this.connected,
-      loginOk: this.loginOk ?? this.connected,
+      online: this.online,
+      loginOk: this.loginOk ?? (this.connected && this.online !== false),
       selfId: this.selfId,
       lastEventAt: this.lastEventAt,
       lastConnectedAt: Date.now(),

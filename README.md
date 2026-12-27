@@ -135,6 +135,8 @@ docker logs -f opencode-qq-napcat
 
 登录态保存在 `~/.local/share/opencode-qq/napcat/qq`（`setup --data-dir` 时为 `<data-dir>/napcat/qq`），不要删除。仓库自带的 `docker-compose.yml` 已挂载 `./data/napcat/cache:/app/napcat/cache`；已有容器需 `docker compose up -d` 重建使挂载生效。
 
+> **主机 suspend/resume 后 QQ 离线**：QQ 长连接可能在休眠后失效（或被风控），NapCat 进程有时不会自动重新登录。此时 WebSocket 仍可能连着，但 QQ 账号实际离线；bridge 会通过 OneBot `get_status().online` 检测并把健康状态降为 `degraded`、在 WebUI 显示「QQ 已离线」并通知 owner，但不会自动重启/登录 NapCat。恢复方式：`docker compose restart napcat`（或 `docker restart opencode-qq-napcat`），再按 NapCat WebUI 提示快速登录或重新扫码；bridge 的 `opencode-qq doctor` 也会报告离线。
+
 ### 3. 启动 OpenCode 和 bridge
 
 OpenCode service 由你单独管理，本项目只负责连接，不会启动或停止它。setup 生成的是独立 QQ profile + 独立端口（4098），不会连到你写代码用的默认 profile：
@@ -230,7 +232,7 @@ http://127.0.0.1:8787/admin
 `opencode-qq setup` 会生成管理员密码并直接保存 hash 到 SQLite；手动部署首次启动时若数据库中没有管理员，则在日志中显示随机生成的管理员初始密码（只显示一次）。WebUI 支持：
 
 - 状态、健康检查和运行概览；
-- NapCat 登录面板（概览卡片与「设置 → 连接」）：未登录时显示实时二维码、带 `?token=` 的 NapCat WebUI 地址（复制/新窗口打开）与登录状态，登录后显示 QQ 账号并折叠二维码；token 仅经已登录管理 API 返回，不写日志/审计；
+- NapCat 登录面板（概览卡片与「设置 → 连接」）：未登录时显示实时二维码、带 `?token=` 的 NapCat WebUI 地址（复制/新窗口打开）与登录状态，登录后显示 QQ 账号并折叠二维码；OneBot 连接但 QQ 离线（`online=false`，常见于主机休眠/风控）时显示「QQ 已离线」与恢复指引，`/health` 降为 `degraded` 并通知 owner；token 仅经已登录管理 API 返回，不写日志/审计；
 - 成员、项目（只选择 Agent）、Agents（Prompt、模型、新建/删除，删除前自动备份）、实时 OpenCode Agents 列表与当前 profile 路径；
 - 插件启停、ZIP 安装、本地目录注册、更新/回滚/卸载；
 - 审计、用量和 YAML 配置编辑；

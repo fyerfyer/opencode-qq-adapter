@@ -6,6 +6,7 @@ export interface HealthSnapshot {
   onebot: {
     mode: string;
     connected: boolean;
+    online: boolean | null;
     loginOk: boolean | null;
     selfId: number | null;
     lastEventAt: number | null;
@@ -352,6 +353,7 @@ export interface MetaInfo {
 
 export interface ConnectionStatus {
   connected: boolean;
+  online: boolean | null;
   loginOk: boolean | null;
   selfId: number | null;
   lastConnectedAt: number | null;
@@ -375,6 +377,7 @@ export interface NapCatLoginSnapshot {
   webuiUrl: string | null;
   tokenAvailable: boolean;
   loginOk: boolean | null;
+  online: boolean | null;
   connected: boolean;
   selfId: number | null;
   qrcodeAvailable: boolean;

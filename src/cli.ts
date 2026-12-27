@@ -14,6 +14,7 @@ import { webuiIndexPath } from "./internal-http/webui-static.js";
 import { buildLogger } from "./observability/logger.js";
 import { NapCatOneBotAdapter } from "./onebot/napcat.js";
 import { OpenCodeAgent } from "./opencode/agent.js";
+import type { OneBotLoginInfo } from "./ports/onebot.js";
 import { SetupError } from "./setup/errors.js";
 import type { NapCatMode } from "./setup/napcat-step.js";
 import { formatSetupSummary, runSetup } from "./setup/wizard.js";
@@ -648,14 +649,36 @@ async function doctor(configPath: string): Promise<void> {
     await delay(100);
   }
   const onebotStatus = onebot.status();
-  const login = onebotStatus.connected ? await onebot.getLoginInfo?.().catch(() => null) : null;
-  report(
-    onebotStatus.connected,
-    "OneBot forward",
-    onebotStatus.connected
-      ? `connected${login ? ` as ${login.nickname} (${login.userId})` : ""}`
-      : (onebotStatus.lastError ?? "not connected"),
-  );
+  if (!onebotStatus.connected) {
+    report(false, "OneBot forward", onebotStatus.lastError ?? "not connected");
+  } else {
+    let login: OneBotLoginInfo | null = null;
+    let loginError: string | null = null;
+    try {
+      login = (await onebot.getLoginInfo?.()) ?? null;
+    } catch (error) {
+      loginError = errorMessage(error);
+    }
+    const status = onebot.status();
+    report(
+      true,
+      "OneBot forward",
+      `connected${login ? ` as ${login.nickname} (${login.userId})` : ""}`,
+    );
+    const offline = status.online === false || login?.online === false;
+    const failedLogin =
+      offline || status.loginOk === false || loginError !== null || login === null;
+    if (failedLogin) {
+      const reasons: string[] = [];
+      if (offline) reasons.push("QQ account is offline (get_status().online=false)");
+      if (loginError !== null) reasons.push(loginError);
+      else if (login === null) reasons.push("login info unavailable");
+      if (!offline && loginError === null && status.loginOk === false) {
+        reasons.push("loginOk=false");
+      }
+      report(false, "OneBot QQ login", `offline / ${reasons.join("; ")}`);
+    }
+  }
   await onebot.stop();
 
   process.exitCode = failed ? 1 : 0;
@@ -675,4 +698,13 @@ function printServiceJournalTail(): void {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (error !== null && typeof error === "object" && "message" in error) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === "string") return message;
+  }
+  return String(error);
 }

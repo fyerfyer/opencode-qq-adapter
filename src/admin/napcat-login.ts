@@ -16,6 +16,7 @@ export interface NapCatLoginSnapshot {
   webuiUrl: string | null;
   tokenAvailable: boolean;
   loginOk: boolean | null;
+  online: boolean | null;
   connected: boolean;
   selfId: number | null;
   qrcodeAvailable: boolean;
@@ -32,7 +33,7 @@ export interface NapCatQrcode {
 export interface NapCatLoginOptions {
   config: Pick<AppConfig, "napcat">;
   /** Narrow OneBot status callback; defaults to an offline/disconnected state. */
-  onebotStatus?: () => Pick<OneBotStatus, "connected" | "loginOk" | "selfId">;
+  onebotStatus?: () => Pick<OneBotStatus, "connected" | "loginOk" | "online" | "selfId">;
   fs?: NapCatLoginFileSystem;
 }
 
@@ -44,9 +45,13 @@ const defaultFs: NapCatLoginFileSystem = {
   },
 };
 
-const defaultOnebotStatus = (): Pick<OneBotStatus, "connected" | "loginOk" | "selfId"> => ({
+const defaultOnebotStatus = (): Pick<
+  OneBotStatus,
+  "connected" | "loginOk" | "online" | "selfId"
+> => ({
   connected: false,
   loginOk: null,
+  online: null,
   selfId: null,
 });
 
@@ -58,7 +63,7 @@ const defaultOnebotStatus = (): Pick<OneBotStatus, "connected" | "loginOk" | "se
  */
 export class NapCatLoginService {
   readonly #config: Pick<AppConfig, "napcat">;
-  readonly #onebotStatus: () => Pick<OneBotStatus, "connected" | "loginOk" | "selfId">;
+  readonly #onebotStatus: () => Pick<OneBotStatus, "connected" | "loginOk" | "online" | "selfId">;
   readonly #fs: NapCatLoginFileSystem;
 
   constructor(options: NapCatLoginOptions) {
@@ -72,6 +77,7 @@ export class NapCatLoginService {
     const dataDir = this.#config.napcat.data_dir;
     const base = {
       loginOk: status.loginOk,
+      online: status.online,
       connected: status.connected,
       selfId: status.selfId,
     };

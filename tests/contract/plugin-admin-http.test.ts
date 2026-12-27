@@ -392,14 +392,14 @@ describe("Plugin admin HTTP API", () => {
       napcat: {
         url: string;
         tokenConfigured: boolean;
-        status: { connected: boolean; loginOk: boolean | null };
+        status: { connected: boolean; online: boolean | null; loginOk: boolean | null };
       };
     };
     expect(beforeBody.envPath).toBe(join(harness.configPath, "..", ".env"));
     expect(beforeBody.napcat).toMatchObject({
       url: "ws://127.0.0.1:3001",
       tokenConfigured: true,
-      status: { connected: true, loginOk: true },
+      status: { connected: true, online: true, loginOk: true },
     });
     expect(JSON.stringify(beforeBody)).not.toMatch(/accessToken|token"|secret/i);
 

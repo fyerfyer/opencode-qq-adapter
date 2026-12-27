@@ -43,22 +43,27 @@ export function ConnectionsSettings({ active }: { active: boolean }) {
 
   const napcat = connections.data?.napcat;
   const status = napcat?.status;
+  const offline = status?.connected === true && status.online === false;
   const statusTone =
     status === undefined || !status.connected
       ? "error"
-      : status.loginOk === false
-        ? "warn"
-        : status.loginOk === true
-          ? "ok"
-          : "info";
+      : offline
+        ? "error"
+        : status.loginOk === false
+          ? "warn"
+          : status.loginOk === true
+            ? "ok"
+            : "info";
   const statusLabel =
     status === undefined || !status.connected
       ? "NapCat 未连接"
-      : status.loginOk === false
-        ? "QQ 登录态失效"
-        : status.loginOk === true
-          ? "已连接"
-          : "连接中，等待登录探测";
+      : offline
+        ? "QQ 已离线"
+        : status.loginOk === false
+          ? "QQ 登录态失效"
+          : status.loginOk === true
+            ? "已连接"
+            : "连接中，等待登录探测";
 
   const saveNapcat = async () => {
     if (connections.data === null) return;
@@ -150,13 +155,24 @@ export function ConnectionsSettings({ active }: { active: boolean }) {
             </div>
           </div>
 
-          {status?.connected === true && status.loginOk === false ? (
+          {offline ? (
             <Alert variant="destructive">
               <AlertTriangle />
-              <AlertTitle>QQ 登录态可能已失效</AlertTitle>
+              <AlertTitle>QQ 账号已离线</AlertTitle>
               <AlertDescription>
-                WebSocket 仍连接，但 NapCat 的 get_login_info 失败。bridge 会自动重连
-                WebSocket，但无法自动完成 QQ 登录；请到 NapCat WebUI 扫码或使用快速登录。
+                WebSocket 仍连接，但 OneBot get_status 报告 QQ 账号已离线（常见于主机休眠或风控）。
+                请打开 NapCat WebUI 重新登录/扫码，或重启 NapCat 容器后再登录；bridge 无法自动恢复
+                QQ 会话。
+              </AlertDescription>
+            </Alert>
+          ) : status?.connected === true && status.loginOk === false ? (
+            <Alert variant="destructive">
+              <AlertTriangle />
+              <AlertTitle>QQ 登录/在线状态异常</AlertTitle>
+              <AlertDescription>
+                WebSocket 仍连接，但 NapCat 登录或在线探测失败（get_login_info / get_status
+                超时或报错）。bridge 会自动重连 WebSocket，但无法自动完成 QQ 登录；请到 NapCat WebUI
+                扫码或使用快速登录。
               </AlertDescription>
             </Alert>
           ) : (

@@ -22,6 +22,12 @@ export class FakeNapCatServer {
   #port = 0;
   #messageId = 1000;
   readonly actions: OneBotActionRecord[] = [];
+  /** Value returned by get_status().online. */
+  online = true;
+  /** When set, get_login_info responds with a failed action instead of data. */
+  loginInfoFailure: string | null = null;
+  /** When set, get_status responds with a failed action instead of data. */
+  getStatusFailure: string | null = null;
 
   get port(): number {
     return this.#port;
@@ -106,9 +112,23 @@ export class FakeNapCatServer {
       return;
     }
     let response: unknown = {};
+    let failure: string | null = null;
     switch (request.action) {
       case "get_login_info":
-        response = { user_id: 10000, nickname: "FakeNapCat" };
+        if (this.loginInfoFailure !== null) {
+          failure = this.loginInfoFailure;
+          response = { error: failure };
+        } else {
+          response = { user_id: 10000, nickname: "FakeNapCat" };
+        }
+        break;
+      case "get_status":
+        if (this.getStatusFailure !== null) {
+          failure = this.getStatusFailure;
+          response = { error: failure };
+        } else {
+          response = { online: this.online, good: true, stat: {} };
+        }
         break;
       case "send_private_msg":
       case "send_group_msg":
@@ -123,6 +143,17 @@ export class FakeNapCatServer {
         break;
     }
     this.actions.push({ action: request.action, params: request.params, response });
+    if (failure !== null) {
+      this.#send(websocket, {
+        status: "failed",
+        retcode: 1400,
+        data: null,
+        message: failure,
+        wording: failure,
+        echo: request.echo,
+      });
+      return;
+    }
     this.#send(websocket, {
       status: "ok",
       retcode: 0,

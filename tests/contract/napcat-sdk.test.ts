@@ -15,7 +15,10 @@ afterEach(async () => {
   disposers.length = 0;
 });
 
-async function startApp(agent: FakeAgent) {
+async function startApp(
+  agent: FakeAgent,
+  mutate?: (config: ReturnType<typeof makeTestConfig>) => void,
+) {
   const server = new FakeNapCatServer();
   await server.start("test-token");
   disposers.push(async () => server.stop());
@@ -25,6 +28,7 @@ async function startApp(agent: FakeAgent) {
   config.server.port = 0;
   config.onebot.url = server.url;
   config.onebot.access_token = "test-token";
+  mutate?.(config);
   const store = new SqliteStore(":memory:");
   const logger = buildLogger(config, { env: { NODE_ENV: "test", LOG_LEVEL: "silent" } });
   const app = new App(config, { logger, store, agent });
@@ -34,11 +38,37 @@ async function startApp(agent: FakeAgent) {
     logger.flush?.();
   });
   await waitFor(
-    () => server.actions.some((action) => action.action === "get_login_info"),
+    () => {
+      const status = app.health.onebotStatus();
+      return (
+        server.actions.some((action) => action.action === "get_login_info") &&
+        server.actions.some((action) => action.action === "get_status") &&
+        status.loginOk !== null &&
+        status.online !== null
+      );
+    },
     5000,
     "NapCat login probe",
   );
   return { app, server };
+}
+
+interface HealthBody {
+  status: string;
+  onebot: {
+    connected: boolean;
+    mode: string;
+    online: boolean | null;
+    loginOk: boolean | null;
+    selfId: number | null;
+  };
+  opencode: { healthy: boolean };
+}
+
+async function fetchHealth(app: App): Promise<HealthBody> {
+  const response = await fetch(`http://127.0.0.1:${app.httpPort}/health`);
+  expect(response.status).toBe(200);
+  return (await response.json()) as HealthBody;
 }
 
 function messageEvent(id: number, text: string): Record<string, unknown> {
@@ -76,15 +106,93 @@ describe("node-napcat-ts adapter over a fake NapCat websocket", () => {
     const send = server.actions.find((action) => action.action === "send_private_msg");
     expect(actionText(send?.params ?? {})).toBe("pong");
 
-    const response = await fetch(`http://127.0.0.1:${app.httpPort}/health`);
-    const health = (await response.json()) as {
-      status: string;
-      onebot: { connected: boolean; mode: string; selfId: number | null };
-      opencode: { healthy: boolean };
-    };
-    expect(health.onebot).toMatchObject({ connected: true, mode: "forward", selfId: 10000 });
+    const health = await fetchHealth(app);
+    expect(health.onebot).toMatchObject({
+      connected: true,
+      mode: "forward",
+      selfId: 10000,
+      online: true,
+      loginOk: true,
+    });
     expect(health.opencode.healthy).toBe(true);
     expect(health.status).toBe("ok");
+  });
+
+  it("degrades health when get_status reports QQ offline and recovers", async () => {
+    const { app, server } = await startApp(new FakeAgent(), (config) => {
+      config.onebot.login_probe_ms = 50;
+    });
+    server.online = false;
+    await waitFor(
+      () => {
+        const status = app.health.onebotStatus();
+        return status.online === false && status.loginOk === false;
+      },
+      3000,
+      "offline OneBot status",
+    );
+    const offline = await fetchHealth(app);
+    expect(offline.status).toBe("degraded");
+    expect(offline.onebot).toMatchObject({
+      connected: true,
+      online: false,
+      loginOk: false,
+    });
+    expect(
+      server.actions.some(
+        (action) =>
+          action.action === "get_status" &&
+          (action.response as { online?: boolean } | null)?.online === false,
+      ),
+    ).toBe(true);
+
+    server.online = true;
+    await waitFor(
+      () => {
+        const status = app.health.onebotStatus();
+        return status.online === true && status.loginOk === true;
+      },
+      3000,
+      "online OneBot recovery",
+    );
+    const online = await fetchHealth(app);
+    expect(online.status).toBe("ok");
+    expect(online.onebot).toMatchObject({ online: true, loginOk: true });
+  });
+
+  it("treats get_status action failures as degraded and recovers on the next probe", async () => {
+    const { app, server } = await startApp(new FakeAgent(), (config) => {
+      config.onebot.login_probe_ms = 50;
+    });
+    server.getStatusFailure = "get_status failed";
+    await waitFor(
+      () => {
+        const status = app.health.onebotStatus();
+        return status.online === null && status.loginOk === false;
+      },
+      3000,
+      "failed get_status probe",
+    );
+    const degraded = await app.health.snapshot();
+    expect(degraded.status).toBe("degraded");
+    expect(degraded.onebot).toMatchObject({
+      connected: true,
+      online: null,
+      loginOk: false,
+    });
+
+    server.getStatusFailure = null;
+    await waitFor(
+      () => {
+        const status = app.health.onebotStatus();
+        return status.online === true && status.loginOk === true;
+      },
+      3000,
+      "get_status recovery",
+    );
+    const recovered = await app.health.snapshot();
+    expect(recovered.status).toBe("ok");
+    expect(recovered.onebot).toMatchObject({ online: true, loginOk: true });
   });
 
   it("runs a prompt through the SDK and sends the final answer", async () => {

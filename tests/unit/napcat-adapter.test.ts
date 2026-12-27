@@ -9,6 +9,7 @@ import {
   OneBotNotConnectedError,
   toSdkSegments,
 } from "../../src/onebot/napcat.js";
+import { waitFor } from "../helpers/fakes.js";
 
 class FakeNapCatClient implements NapCatClientLike {
   readonly handlers = new Map<string, Array<(context: unknown) => void>>();
@@ -19,6 +20,20 @@ class FakeNapCatClient implements NapCatClientLike {
   messageInfo: unknown = null;
   connected = false;
   disconnected = false;
+  online = true;
+  loginInfoCalls = 0;
+  statusCalls = 0;
+  loginInfoError: Error | null = null;
+  statusError: Error | null = null;
+  get_status: NapCatClientLike["get_status"];
+
+  constructor() {
+    this.get_status = async () => {
+      this.statusCalls += 1;
+      if (this.statusError !== null) throw this.statusError;
+      return { online: this.online, good: true };
+    };
+  }
 
   async connect(): Promise<void> {
     this.connected = true;
@@ -78,6 +93,8 @@ class FakeNapCatClient implements NapCatClientLike {
   }
 
   async get_login_info(): Promise<{ user_id: number; nickname: string }> {
+    this.loginInfoCalls += 1;
+    if (this.loginInfoError !== null) throw this.loginInfoError;
     return { user_id: 10000, nickname: "FakeBot" };
   }
 
@@ -104,16 +121,306 @@ describe("NapCatOneBotAdapter", () => {
       clientFactory: () => client,
     });
     await adapter.start();
+    await waitFor(() => adapter.status().loginOk === true, 2000, "initial login probe");
     expect(adapter.status()).toMatchObject({
       mode: "forward",
       connected: true,
+      online: true,
+      loginOk: true,
       selfId: 10000,
       lastError: null,
     });
-    expect(await adapter.getLoginInfo()).toEqual({ userId: 10000, nickname: "FakeBot" });
+    expect(await adapter.getLoginInfo()).toEqual({
+      userId: 10000,
+      nickname: "FakeBot",
+      online: true,
+    });
     await adapter.stop();
     expect(client.disconnected).toBe(true);
-    expect(adapter.status().connected).toBe(false);
+    expect(adapter.status()).toMatchObject({
+      connected: false,
+      online: null,
+      loginOk: null,
+    });
+  });
+
+  it("reports QQ offline from get_status and recovers on the next probe", async () => {
+    const client = new FakeNapCatClient();
+    client.online = false;
+    const adapter = new NapCatOneBotAdapter(config.onebot, logger, {
+      clientFactory: () => client,
+    });
+    await adapter.start();
+    await waitFor(
+      () => adapter.status().online === false && adapter.status().loginOk === false,
+      2000,
+      "offline probe",
+    );
+    expect(adapter.status()).toMatchObject({
+      connected: true,
+      online: false,
+      loginOk: false,
+      lastError: "QQ account is offline",
+    });
+    expect(await adapter.getLoginInfo()).toEqual({
+      userId: 10000,
+      nickname: "FakeBot",
+      online: false,
+    });
+    expect(adapter.status()).toMatchObject({ online: false, loginOk: false });
+
+    client.online = true;
+    expect(await adapter.getLoginInfo()).toEqual({
+      userId: 10000,
+      nickname: "FakeBot",
+      online: true,
+    });
+    expect(adapter.status()).toMatchObject({
+      connected: true,
+      online: true,
+      loginOk: true,
+      lastError: null,
+    });
+  });
+
+  it("stays compatible with clients that do not expose get_status", async () => {
+    const client = new FakeNapCatClient();
+    client.get_status = undefined;
+    const adapter = new NapCatOneBotAdapter(config.onebot, logger, {
+      clientFactory: () => client,
+    });
+    await adapter.start();
+    await waitFor(() => adapter.status().loginOk === true, 2000, "legacy login probe");
+    expect(adapter.status()).toMatchObject({
+      connected: true,
+      online: null,
+      loginOk: true,
+      selfId: 10000,
+    });
+    expect(await adapter.getLoginInfo()).toEqual({
+      userId: 10000,
+      nickname: "FakeBot",
+      online: null,
+    });
+  });
+
+  it("marks login failed when get_status errors and does not swallow the error", async () => {
+    const client = new FakeNapCatClient();
+    client.statusError = new Error("get_status unavailable");
+    const adapter = new NapCatOneBotAdapter(config.onebot, logger, {
+      clientFactory: () => client,
+    });
+    await adapter.start();
+    await waitFor(() => adapter.status().loginOk === false, 2000, "failed status probe");
+    expect(adapter.status()).toMatchObject({
+      connected: true,
+      online: null,
+      loginOk: false,
+    });
+    await expect(adapter.getLoginInfo()).rejects.toThrow("get_status unavailable");
+    expect(adapter.status()).toMatchObject({ online: null, loginOk: false });
+
+    client.statusError = null;
+    await expect(adapter.getLoginInfo()).resolves.toEqual({
+      userId: 10000,
+      nickname: "FakeBot",
+      online: true,
+    });
+    expect(adapter.status()).toMatchObject({ online: true, loginOk: true });
+  });
+
+  it("times out get_status and get_login_info within action_timeout_ms", async () => {
+    const timeoutConfig = configSchema.parse({
+      version: 3,
+      onebot: {
+        url: "ws://127.0.0.1:3001",
+        access_token: "token",
+        action_timeout_ms: 1000,
+      },
+    });
+
+    const slowStatus = new FakeNapCatClient();
+    slowStatus.get_status = () => new Promise(() => {});
+    const statusAdapter = new NapCatOneBotAdapter(timeoutConfig.onebot, logger, {
+      clientFactory: () => slowStatus,
+    });
+    await statusAdapter.start();
+    const statusStartedAt = Date.now();
+    await expect(statusAdapter.getLoginInfo()).rejects.toThrow(/get_status.*timed out/);
+    expect(Date.now() - statusStartedAt).toBeGreaterThanOrEqual(900);
+    expect(statusAdapter.status()).toMatchObject({
+      connected: true,
+      online: null,
+      loginOk: false,
+    });
+
+    const slowLogin = new FakeNapCatClient();
+    slowLogin.get_login_info = () => new Promise(() => {});
+    const loginAdapter = new NapCatOneBotAdapter(timeoutConfig.onebot, logger, {
+      clientFactory: () => slowLogin,
+    });
+    await loginAdapter.start();
+    const loginStartedAt = Date.now();
+    await expect(loginAdapter.getLoginInfo()).rejects.toThrow(/get_login_info.*timed out/);
+    expect(Date.now() - loginStartedAt).toBeGreaterThanOrEqual(900);
+    expect(loginAdapter.status()).toMatchObject({
+      connected: true,
+      online: null,
+      loginOk: false,
+    });
+  });
+
+  it("applies heartbeat online status and refreshes login info after recovery", async () => {
+    const client = new FakeNapCatClient();
+    const adapter = new NapCatOneBotAdapter(config.onebot, logger, {
+      clientFactory: () => client,
+    });
+    await adapter.start();
+    await waitFor(() => adapter.status().loginOk === true, 2000, "initial login probe");
+    const loginCalls = client.loginInfoCalls;
+    const statusCalls = client.statusCalls;
+
+    client.emit("meta_event.heartbeat", {
+      post_type: "meta_event",
+      meta_event_type: "heartbeat",
+      self_id: 10000,
+      status: { online: false, good: true },
+    });
+    expect(adapter.status()).toMatchObject({
+      connected: true,
+      online: false,
+      loginOk: false,
+      lastError: "QQ account is offline",
+    });
+
+    client.online = true;
+    client.emit("meta_event.heartbeat", {
+      post_type: "meta_event",
+      meta_event_type: "heartbeat",
+      self_id: 10000,
+      status: { online: true, good: true },
+    });
+    await waitFor(
+      () => adapter.status().online === true && adapter.status().loginOk === true,
+      2000,
+      "heartbeat recovery refresh",
+    );
+    expect(adapter.status().lastError).toBeNull();
+    expect(client.loginInfoCalls).toBeGreaterThan(loginCalls);
+    expect(client.statusCalls).toBeGreaterThan(statusCalls);
+  });
+
+  it("does not let an older in-flight probe overwrite a newer offline heartbeat", async () => {
+    const client = new FakeNapCatClient();
+    const adapter = new NapCatOneBotAdapter(config.onebot, logger, {
+      clientFactory: () => client,
+    });
+    await adapter.start();
+    await waitFor(() => adapter.status().loginOk === true, 2000, "initial login probe");
+
+    let releaseStatus: (() => void) | undefined;
+    let statusStarted: (() => void) | undefined;
+    const started = new Promise<void>((resolve) => {
+      statusStarted = resolve;
+    });
+    client.get_status = () => {
+      statusStarted?.();
+      return new Promise((resolve) => {
+        releaseStatus = () => resolve({ online: true, good: true });
+      });
+    };
+
+    const pending = adapter.getLoginInfo();
+    await started;
+    client.emit("meta_event.heartbeat", {
+      post_type: "meta_event",
+      meta_event_type: "heartbeat",
+      self_id: 10000,
+      status: { online: false, good: true },
+    });
+    releaseStatus?.();
+    expect(await pending).toEqual({ userId: 10000, nickname: "FakeBot", online: false });
+    expect(adapter.status()).toMatchObject({
+      connected: true,
+      online: false,
+      loginOk: false,
+      lastError: "QQ account is offline",
+    });
+  });
+
+  it("deduplicates concurrent refresh tasks and retries after a failed heartbeat recovery", async () => {
+    const client = new FakeNapCatClient();
+    const adapter = new NapCatOneBotAdapter(config.onebot, logger, {
+      clientFactory: () => client,
+    });
+    await adapter.start();
+    await waitFor(() => adapter.status().loginOk === true, 2000, "initial login probe");
+    const loginCalls = client.loginInfoCalls;
+
+    client.emit("meta_event.heartbeat", {
+      post_type: "meta_event",
+      meta_event_type: "heartbeat",
+      self_id: 10000,
+      status: { online: false, good: true },
+    });
+    client.online = true;
+    let release: (() => void) | undefined;
+    let refreshStarted: (() => void) | undefined;
+    const started = new Promise<void>((resolve) => {
+      refreshStarted = resolve;
+    });
+    client.get_status = () => {
+      refreshStarted?.();
+      return new Promise((resolve) => {
+        release = () => resolve({ online: true, good: true });
+      });
+    };
+    client.emit("meta_event.heartbeat", {
+      post_type: "meta_event",
+      meta_event_type: "heartbeat",
+      self_id: 10000,
+      status: { online: true, good: true },
+    });
+    await started;
+    client.emit("meta_event.heartbeat", {
+      post_type: "meta_event",
+      meta_event_type: "heartbeat",
+      self_id: 10000,
+      status: { online: true, good: true },
+    });
+    expect(client.loginInfoCalls).toBe(loginCalls + 1);
+    release?.();
+    await waitFor(() => adapter.status().loginOk === true, 2000, "recovered login after refresh");
+    expect(adapter.status()).toMatchObject({ online: true, loginOk: true, lastError: null });
+  });
+
+  it("ignores malformed heartbeat status and resets login state on socket close", async () => {
+    const client = new FakeNapCatClient();
+    const adapter = new NapCatOneBotAdapter(config.onebot, logger, {
+      clientFactory: () => client,
+    });
+    await adapter.start();
+    await waitFor(() => adapter.status().loginOk === true, 2000, "initial login probe");
+
+    client.emit("meta_event.heartbeat", {
+      post_type: "meta_event",
+      meta_event_type: "heartbeat",
+      self_id: 10000,
+    });
+    client.emit("meta_event.heartbeat", {
+      post_type: "meta_event",
+      meta_event_type: "heartbeat",
+      self_id: 10000,
+      status: { online: "no" },
+    });
+    expect(adapter.status()).toMatchObject({ online: true, loginOk: true });
+
+    client.emit("socket.close", { code: 1000, reason: "test close" });
+    expect(adapter.status()).toMatchObject({
+      connected: false,
+      online: null,
+      loginOk: null,
+    });
   });
 
   it("maps outgoing segments and sends private/group messages", async () => {

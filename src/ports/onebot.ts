@@ -1,10 +1,19 @@
 import type { ChatRef, OutgoingSegment } from "../domain/chat.js";
 import type { IncomingImage } from "../domain/message.js";
 
+export interface OneBotLoginInfo {
+  userId: number;
+  nickname: string;
+  /** NapCat get_status().online; `null` when the client does not expose get_status or has not been probed. */
+  online: boolean | null;
+}
+
 export interface OneBotStatus {
   mode: "forward";
   connected: boolean;
-  /** Whether NapCat reports a valid QQ login. `null` means unknown/not checked. */
+  /** QQ account online state from OneBot get_status().online; `null` = unknown/unsupported. */
+  online: boolean | null;
+  /** Whether login info is available and the account is not known to be offline. */
   loginOk: boolean | null;
   selfId: number | null;
   lastEventAt: number | null;
@@ -42,7 +51,7 @@ export interface OneBotPort {
   getMessage(messageId: string): Promise<OneBotMessageInfo | null>;
   /** Resolve a NapCat image reference (the `file` field of an image segment). */
   getImage(file: string): Promise<{ file: string; url: string; fileName: string }>;
-  getLoginInfo?(): Promise<{ userId: number; nickname: string }>;
+  getLoginInfo?(): Promise<OneBotLoginInfo>;
   status(): OneBotStatus;
   onEvent(listener: (event: unknown) => void): () => void;
 }

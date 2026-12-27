@@ -66,7 +66,7 @@ export interface AdminServiceOptions {
   /** Override the OpenCode config root used by MCP/Skills management. */
   openCodeConfigDir?: string;
   /** Live OneBot status for the NapCat login panel (injected in tests). */
-  onebotStatus?: () => Pick<OneBotStatus, "connected" | "loginOk" | "selfId">;
+  onebotStatus?: () => Pick<OneBotStatus, "connected" | "loginOk" | "online" | "selfId">;
   /** Test hook for token expiry. */
   now?: () => number;
 }

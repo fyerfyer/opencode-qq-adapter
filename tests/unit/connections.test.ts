@@ -93,6 +93,7 @@ async function makeService(): Promise<{
     onebotStatus: () => ({
       mode: "forward" as const,
       connected: true,
+      online: true,
       loginOk: true,
       selfId: 3384461856,
       lastEventAt: Date.now(),
@@ -143,5 +144,12 @@ describe("AdminConnectionService plugin secrets", () => {
     await expect(
       service.savePluginSecret("roleplay", { key: "UNRELATED_KEY", value: "secret" }),
     ).rejects.toMatchObject({ code: "plugin_secret_not_referenced" });
+  });
+
+  it("exposes the OneBot online state in the connection snapshot", async () => {
+    const { service } = await makeService();
+    const snapshot = await service.snapshot();
+    expect(snapshot.napcat.status).toMatchObject({ connected: true, online: true, loginOk: true });
+    expect(JSON.stringify(snapshot)).not.toContain("accessToken");
   });
 });

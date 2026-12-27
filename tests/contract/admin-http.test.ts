@@ -33,7 +33,12 @@ interface AdminHarness {
 
 interface StartAdminAppOptions {
   napcatDataDir?: string;
-  onebot?: { connected?: boolean; loginOk?: boolean | null; selfId?: number | null };
+  onebot?: {
+    connected?: boolean;
+    loginOk?: boolean | null;
+    online?: boolean | null;
+    selfId?: number | null;
+  };
 }
 
 async function startAdminApp(options: StartAdminAppOptions = {}): Promise<AdminHarness> {
@@ -93,6 +98,7 @@ async function startAdminApp(options: StartAdminAppOptions = {}): Promise<AdminH
   const onebot = new FakeOneBot();
   if (options.onebot?.connected !== undefined) onebot.connected = options.onebot.connected;
   if (options.onebot?.loginOk !== undefined) onebot.loginOk = options.onebot.loginOk;
+  if (options.onebot?.online !== undefined) onebot.online = options.onebot.online;
   if (options.onebot?.selfId !== undefined) onebot.selfId = options.onebot.selfId;
   const agent = new FakeAgent();
   const logger = buildLogger(config, { env: { NODE_ENV: "test", LOG_LEVEL: "silent" } });
@@ -1301,10 +1307,12 @@ describe("Admin HTTP API", () => {
       configuredReason: "data_dir_not_configured",
       webuiUrl: null,
       tokenAvailable: false,
+      online: true,
       qrcodeAvailable: false,
       qrcodeVersion: null,
       qrcodeUpdatedAt: null,
     });
+    expect(snapshot).not.toHaveProperty("token");
     const qrcode = await request(harness, "/admin/api/napcat/qrcode");
     expect(qrcode.status).toBe(404);
     expect(await qrcode.json()).toMatchObject({ error: "qrcode_unavailable" });
@@ -1321,7 +1329,7 @@ describe("Admin HTTP API", () => {
     await writeFile(join(napcatDir, "cache", "qrcode.png"), qrcodeBytes);
     const harness = await startAdminApp({
       napcatDataDir: napcatDir,
-      onebot: { connected: true, loginOk: false, selfId: 123456 },
+      onebot: { connected: true, loginOk: false, online: false, selfId: 123456 },
     });
 
     const login = await request(harness, "/admin/api/napcat/login");
@@ -1332,6 +1340,7 @@ describe("Admin HTTP API", () => {
       webuiUrl: string | null;
       tokenAvailable: boolean;
       loginOk: boolean | null;
+      online: boolean | null;
       connected: boolean;
       selfId: number | null;
       qrcodeAvailable: boolean;
@@ -1344,6 +1353,7 @@ describe("Admin HTTP API", () => {
       tokenAvailable: true,
       webuiUrl: `http://127.0.0.1:6099/webui?token=${encodeURIComponent(token)}`,
       loginOk: false,
+      online: false,
       connected: true,
       selfId: 123456,
       qrcodeAvailable: true,

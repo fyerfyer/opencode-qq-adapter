@@ -166,7 +166,11 @@ test("projects pick a live OpenCode agent and agents page lists live agents", as
 
 const NAPCAT_WEBUI_URL = "http://127.0.0.1:6099/webui?token=fixture-napcat-token";
 
-async function mockNapCatLogin(page: Page, loginOk: boolean): Promise<void> {
+async function mockNapCatLogin(
+  page: Page,
+  options: { loginOk: boolean; online?: boolean | null; selfId?: number | null },
+): Promise<void> {
+  const { loginOk } = options;
   await page.route("**/admin/api/napcat/login", async (route) => {
     await route.fulfill({
       status: 200,
@@ -177,11 +181,49 @@ async function mockNapCatLogin(page: Page, loginOk: boolean): Promise<void> {
         webuiUrl: NAPCAT_WEBUI_URL,
         tokenAvailable: true,
         loginOk,
+        online: options.online ?? null,
         connected: true,
-        selfId: loginOk ? 123456789 : 10000,
+        selfId: options.selfId ?? (loginOk ? 123456789 : 10000),
         qrcodeAvailable: true,
         qrcodeVersion: "fixture-v1",
         qrcodeUpdatedAt: Date.now(),
+      }),
+    });
+  });
+}
+
+async function mockConnections(
+  page: Page,
+  options: { online: boolean | null; loginOk: boolean | null; lastError?: string | null },
+): Promise<void> {
+  await page.route("**/admin/api/connections*", async (route) => {
+    const request = route.request();
+    if (
+      request.method() !== "GET" ||
+      new URL(request.url()).pathname !== "/admin/api/connections"
+    ) {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        envPath: "/tmp/fixture/.env",
+        envHash: "fixture-hash",
+        napcat: {
+          url: "ws://127.0.0.1:3001",
+          tokenConfigured: true,
+          status: {
+            connected: true,
+            online: options.online,
+            loginOk: options.loginOk,
+            selfId: 10000,
+            lastConnectedAt: Date.now(),
+            lastEventAt: Date.now(),
+            lastError: options.lastError ?? null,
+          },
+        },
       }),
     });
   });
@@ -192,7 +234,7 @@ test("dashboard shows NapCat login QR card with token URL and open link", async 
   context,
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await mockNapCatLogin(page, false);
+  await mockNapCatLogin(page, { loginOk: false });
   await login(page);
   await page.goto("/admin");
 
@@ -216,8 +258,36 @@ test("dashboard shows NapCat login QR card with token URL and open link", async 
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(expectedUrl);
 });
 
+test("dashboard NapCat card shows offline QQ with WebUI guidance instead of logged in", async ({
+  page,
+}) => {
+  await mockNapCatLogin(page, { loginOk: false, online: false, selfId: 10000 });
+  await mockConnections(page, {
+    online: false,
+    loginOk: false,
+    lastError: "QQ account is offline",
+  });
+  await login(page);
+  await page.goto("/admin");
+
+  await expect(page.getByText("QQ 已离线", { exact: true })).toBeVisible();
+  await expect(page.getByText("QQ 已登录", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("需要扫码登录", { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/OneBot 仍连接，但 QQ 账号已离线/)).toBeVisible();
+  await expect(page.getByRole("img", { name: "NapCat 登录二维码" })).toBeVisible();
+  await expect(page.getByLabel("NapCat WebUI 地址")).toHaveValue(NAPCAT_WEBUI_URL);
+  await expect(page.getByRole("link", { name: "打开 NapCat WebUI" })).toBeVisible();
+
+  await page.goto("/admin/settings?tab=connections");
+  await expect(page.getByText("QQ 已离线", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/OneBot get_status 报告 QQ 账号已离线/)).toBeVisible();
+  await expect(page.getByText("QQ 登录态失效", { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/get_login_info 失败/)).toHaveCount(0);
+  await expect(page.getByLabel("NapCat WebUI 地址")).toHaveValue(NAPCAT_WEBUI_URL);
+});
+
 test("settings connections shows the compact NapCat login entry", async ({ page }) => {
-  await mockNapCatLogin(page, false);
+  await mockNapCatLogin(page, { loginOk: false });
   await login(page);
   await page.goto("/admin/settings?tab=connections");
 
@@ -227,7 +297,7 @@ test("settings connections shows the compact NapCat login entry", async ({ page 
 });
 
 test("dashboard NapCat card folds the QR after QQ login", async ({ page }) => {
-  await mockNapCatLogin(page, true);
+  await mockNapCatLogin(page, { loginOk: true, online: true });
   await login(page);
   await page.goto("/admin");
 

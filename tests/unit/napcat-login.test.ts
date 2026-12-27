@@ -27,7 +27,12 @@ function serviceFor(
   dataDir: string | null,
   options: {
     webuiUrl?: string | null;
-    status?: { connected: boolean; loginOk: boolean | null; selfId: number | null };
+    status?: {
+      connected: boolean;
+      loginOk: boolean | null;
+      online: boolean | null;
+      selfId: number | null;
+    };
   } = {},
 ): NapCatLoginService {
   return new NapCatLoginService({
@@ -37,7 +42,8 @@ function serviceFor(
         webui_url: options.webuiUrl ?? null,
       },
     },
-    onebotStatus: () => options.status ?? { connected: true, loginOk: false, selfId: 123456 },
+    onebotStatus: () =>
+      options.status ?? { connected: true, loginOk: false, online: false, selfId: 123456 },
   });
 }
 
@@ -50,13 +56,26 @@ describe("NapCatLoginService", () => {
       webuiUrl: null,
       tokenAvailable: false,
       loginOk: false,
+      online: false,
       connected: true,
       selfId: 123456,
       qrcodeAvailable: false,
       qrcodeVersion: null,
       qrcodeUpdatedAt: null,
     });
+    expect(snapshot).not.toHaveProperty("token");
     await expect(serviceFor(null).readQrcode()).resolves.toBeNull();
+
+    const defaults = await new NapCatLoginService({
+      config: { napcat: { data_dir: null, webui_url: null } },
+    }).snapshot();
+    expect(defaults).toMatchObject({
+      configured: false,
+      connected: false,
+      loginOk: null,
+      online: null,
+      selfId: null,
+    });
   });
 
   it("treats a missing or malformed webui.json as not ready instead of throwing", async () => {
@@ -104,18 +123,19 @@ describe("NapCatLoginService", () => {
       configuredReason: null,
       qrcodeAvailable: true,
       loginOk: false,
+      online: false,
       connected: true,
       selfId: 123456,
     });
 
     const customSnapshot = await serviceFor(dataDir, {
       webuiUrl: "http://127.0.0.1:6100/",
-      status: { connected: true, loginOk: true, selfId: 999999 },
+      status: { connected: true, loginOk: true, online: true, selfId: 999999 },
     }).snapshot();
     expect(customSnapshot.webuiUrl).toBe(
       `http://127.0.0.1:6100/webui?token=${encodeURIComponent(token)}`,
     );
-    expect(customSnapshot).toMatchObject({ loginOk: true, selfId: 999999 });
+    expect(customSnapshot).toMatchObject({ loginOk: true, online: true, selfId: 999999 });
   });
 
   it("reads the current qrcode bytes and changes version when mtime changes", async () => {

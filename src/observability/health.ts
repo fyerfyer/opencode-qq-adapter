@@ -12,6 +12,7 @@ export interface HealthSnapshot {
   onebot: {
     mode: "forward";
     connected: boolean;
+    online: boolean | null;
     loginOk: boolean | null;
     selfId: number | null;
     lastEventAt: number | null;
@@ -83,9 +84,11 @@ export class HealthService {
 
     const active = this.#conversations.activeRuns();
     const depth = this.#conversations.queuedRuns();
+    const onebotReady =
+      onebotStatus.connected && onebotStatus.loginOk !== false && onebotStatus.online !== false;
     const status: HealthSnapshot["status"] = !dbOk
       ? "error"
-      : onebotStatus.connected && agentHealth.healthy
+      : onebotReady && agentHealth.healthy
         ? "ok"
         : "degraded";
 
@@ -97,6 +100,7 @@ export class HealthService {
       onebot: {
         mode: onebotStatus.mode,
         connected: onebotStatus.connected,
+        online: onebotStatus.online,
         loginOk: onebotStatus.loginOk,
         selfId: onebotStatus.selfId,
         lastEventAt: onebotStatus.lastEventAt,
