@@ -8,6 +8,7 @@ import { createAuditRepository } from "./repositories/audit.js";
 import { createConversationsRepository } from "./repositories/conversations.js";
 import { createRunsRepository } from "./repositories/runs.js";
 import { createSeenMessagesRepository } from "./repositories/seen-messages.js";
+import { createTracesRepository } from "./repositories/traces.js";
 import { createUsageRepository } from "./repositories/usage.js";
 
 /**
@@ -23,6 +24,7 @@ export class SqliteStore implements StorePort {
   readonly runs: StorePort["runs"];
   readonly approvals: StorePort["approvals"];
   readonly audit: StorePort["audit"];
+  readonly traces: StorePort["traces"];
   readonly usage: StorePort["usage"];
   readonly seenMessages: StorePort["seenMessages"];
   readonly admin: StorePort["admin"];
@@ -34,6 +36,7 @@ export class SqliteStore implements StorePort {
     this.runs = createRunsRepository(this.#db);
     this.approvals = createApprovalsRepository(this.#db);
     this.audit = createAuditRepository(this.#db);
+    this.traces = createTracesRepository(this.#db);
     this.usage = createUsageRepository(this.#db);
     this.seenMessages = createSeenMessagesRepository(this.#db);
     this.admin = createAdminRepository(this.#db);

@@ -427,4 +427,169 @@ describe("ConversationManager", () => {
     expect(gate.activeRuns).toBe(1);
     await manager.stop("private:20000");
   });
+
+  it("records trace spans for plugin stages, reply formatting and delivery without content", async () => {
+    const pluginHost = {
+      resolveProfile: async () => ({ profile: null, plugins: ["stub-profile"] }),
+      beforePrompt: async (message: { text: string }) => ({
+        text: `INJECTED CONTEXT\n\n${message.text}`,
+        modified: true,
+        plugins: ["stub-prompt"],
+        truncated: false,
+        injectedChars: 16,
+        originalInjectedChars: 16,
+      }),
+      formatReply: async () => ({
+        segments: [
+          { kind: "text", text: "part one" },
+          { kind: "text", text: "part two" },
+        ],
+        replyText: "part one\npart two",
+      }),
+      formatReplyDetailed: async () => ({
+        plan: {
+          segments: [
+            { kind: "text", text: "part one" },
+            { kind: "text", text: "part two" },
+          ],
+          replyText: "part one\npart two",
+        },
+        pluginId: "stub-format",
+        warnings: [],
+        error: null,
+      }),
+      afterRun: async () => undefined,
+    } as unknown as PluginHost;
+    const { store, agent, onebot, manager } = await setup(3, pluginHost);
+    const result = await manager.submit(
+      makeIncomingMessage({
+        text: "secret user prompt",
+        trigger: { type: "keyword", keyword: "蓝色大肥鱼" },
+      }),
+      "demo",
+    );
+    expect(result.accepted).toBe(true);
+    await waitFor(
+      () => onebot.texts().join("|").includes("part two"),
+      3000,
+      "formatted reply segments",
+    );
+    await waitForCompletedRun(manager, "private:20000");
+    expect(agent.prompts[0]?.text).toContain("INJECTED CONTEXT");
+    const detail = store.traces.get(result.runId);
+    expect(detail).not.toBeNull();
+    const { summary, spans } = detail ?? { summary: null, spans: [] };
+    expect(summary).toMatchObject({
+      runId: result.runId,
+      status: "completed",
+      trigger: { type: "keyword", keyword: "蓝色大肥鱼" },
+      agent: "qq-code",
+      model: "fake/model-a",
+      contentStored: false,
+      toolCount: 0,
+    });
+    expect(summary?.usage).toMatchObject({
+      cost: 0.001,
+      tokens: { input: 10, output: 5 },
+    });
+    const root = spans.find((span) => span.kind === "run");
+    expect(root?.status).toBe("ok");
+    expect(root?.attributes).toMatchObject({
+      contentStored: false,
+      trigger: { type: "keyword", keyword: "蓝色大肥鱼" },
+      profilePlugins: ["stub-profile"],
+      injectedPlugins: ["stub-prompt"],
+      injectedChars: 16,
+      agent: "qq-code",
+      model: "fake/model-a",
+    });
+    expect(root?.attributes.phases).toMatchObject({
+      queueWaitMs: expect.any(Number),
+      lockMs: expect.any(Number),
+      sessionMs: expect.any(Number),
+      promptMs: expect.any(Number),
+      waitMs: expect.any(Number),
+      collectMs: expect.any(Number),
+    });
+    const names = spans.map((span) => span.name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "run",
+        "stage.queue.wait",
+        "plugin.resolveProfile",
+        "plugin.beforePrompt",
+        "stage.lock",
+        "stage.session",
+        "stage.prompt",
+        "stage.agent.wait",
+        "stage.collect",
+        "plugin.formatReply",
+        "delivery.text",
+      ]),
+    );
+    expect(spans.filter((span) => span.name === "delivery.text")).toHaveLength(2);
+    for (const name of [
+      "plugin.resolveProfile",
+      "plugin.beforePrompt",
+      "stage.lock",
+      "stage.session",
+      "stage.prompt",
+      "stage.agent.wait",
+      "plugin.formatReply",
+    ]) {
+      const span = spans.find((item) => item.name === name);
+      expect(span?.parentId).toBe(root?.id);
+      expect(span?.endedAt).not.toBeNull();
+    }
+    const formatSpan = spans.find((span) => span.name === "plugin.formatReply");
+    expect(formatSpan?.attributes).toMatchObject({
+      segments: 2,
+      suppressed: false,
+      imageSegments: 0,
+      replyChars: "part one\npart two".length,
+    });
+    const deliveries = spans.filter((span) => span.name === "delivery.text");
+    expect(deliveries.map((span) => span.attributes.segmentIndex)).toEqual([0, 1]);
+    expect(deliveries.every((span) => span.attributes.messageId !== undefined)).toBe(true);
+    expect(deliveries.every((span) => span.parentId === root?.id)).toBe(true);
+    expect(spans.every((span) => span.endedAt !== null)).toBe(true);
+    const serialized = JSON.stringify(spans);
+    expect(serialized).not.toContain("secret user prompt");
+    expect(serialized).not.toContain("INJECTED CONTEXT");
+    expect(serialized).not.toContain("fake answer");
+    expect(serialized).not.toContain("part one");
+    expect(root?.attributes).not.toHaveProperty("userText");
+    expect(root?.attributes).not.toHaveProperty("replyText");
+  });
+
+  it("writes bounded content previews and fallback delivery text when content storage is enabled", async () => {
+    const { config, store, agent, onebot, manager } = await setup();
+    config.logging.store_prompt_content = true;
+    agent.answer = "visible answer";
+    const result = await manager.submit(makeIncomingMessage({ text: "visible prompt" }), "demo");
+    await waitFor(
+      () => onebot.texts().some((text) => text.includes("visible answer")),
+      3000,
+      "visible answer",
+    );
+    await waitForCompletedRun(manager, "private:20000");
+    const detail = store.traces.get(result.runId);
+    expect(detail?.summary).toMatchObject({ contentStored: true, status: "completed" });
+    const root = detail?.spans.find((span) => span.kind === "run");
+    expect(root?.attributes).toMatchObject({
+      contentStored: true,
+      userText: "visible prompt",
+      promptText: "visible prompt",
+      replyText: "visible answer",
+    });
+    const collect = detail?.spans.find((span) => span.name === "stage.collect");
+    expect(collect?.attributes.textChars).toBe("visible answer".length);
+    const delivery = detail?.spans.find((span) => span.name === "delivery.text");
+    expect(delivery?.attributes).toMatchObject({
+      fallback: true,
+      textPreview: "visible answer",
+      chars: "visible answer".length,
+    });
+    expect(delivery?.attributes.messageId).toBeDefined();
+  });
 });

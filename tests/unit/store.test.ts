@@ -376,14 +376,16 @@ describe("SqliteStore M2 repositories", () => {
 });
 
 describe("store SQL migrations loader", () => {
-  it("loads six SQL migrations with continuous ascending versions", () => {
-    expect(MIGRATIONS.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6]);
+  it("loads seven SQL migrations with continuous ascending versions", () => {
+    expect(MIGRATIONS.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     for (const migration of MIGRATIONS) {
       expect(migration.sql.trim().length).toBeGreaterThan(0);
     }
     expect(MIGRATIONS[0]?.sql).toContain("CREATE TABLE IF NOT EXISTS conversations");
     expect(MIGRATIONS[4]?.sql).toContain("DROP TABLE IF EXISTS workspaces");
     expect(MIGRATIONS[5]?.sql).toContain("DROP COLUMN model");
+    expect(MIGRATIONS[6]?.sql).toContain("CREATE TABLE IF NOT EXISTS trace_spans");
+    expect(MIGRATIONS[6]?.sql).toContain("ON DELETE CASCADE");
   });
 
   it("loads valid migrations from a directory in version order", async () => {
@@ -425,5 +427,318 @@ describe("store SQL migrations loader", () => {
       await writeFile(join(gapDir, "0003_third.sql"), "SELECT 3;");
       expect(() => loadMigrations(gapDir)).toThrow(/连续递增/);
     });
+  });
+});
+
+describe("trace spans repository", () => {
+  it("stores spans, summarizes traced runs, filters and paginates", () => {
+    const store = new SqliteStore(":memory:");
+    const baseRun = {
+      chatKey: "private:20000",
+      projectId: "demo",
+      sessionId: "ses_1",
+      actorQq: 20000,
+      stopReason: null,
+      error: null,
+      usageJson: null,
+    };
+    store.runs.create({
+      ...baseRun,
+      id: "run_traced_1",
+      status: "completed",
+      startedAt: 1_000,
+      finishedAt: 3_000,
+    });
+    store.runs.create({
+      ...baseRun,
+      id: "run_traced_2",
+      chatKey: "private:20001",
+      projectId: "other",
+      actorQq: 20001,
+      status: "failed",
+      startedAt: 5_000,
+      finishedAt: 5_200,
+      error: "provider.transport: ECONNREFUSED",
+    });
+    store.runs.create({
+      ...baseRun,
+      id: "run_untraced",
+      chatKey: "private:20000",
+      projectId: "demo",
+      status: "completed",
+      startedAt: 6_000,
+      finishedAt: 6_100,
+    });
+
+    store.traces.createSpan({
+      id: "span_root_1",
+      runId: "run_traced_1",
+      parentId: null,
+      name: "run",
+      kind: "run",
+      status: "ok",
+      startedAt: 1_000,
+      endedAt: 3_000,
+      durationMs: 2_000,
+      attributes: {
+        contentStored: false,
+        agent: "qq-code",
+        model: "opencode-go/deepseek-v4.1-flash",
+        trigger: { type: "keyword", keyword: "蓝色大肥鱼" },
+        usage: {
+          cost: 0.01,
+          tokens: { input: 100, output: 20, reasoning: 5, cacheRead: 0, cacheWrite: 0 },
+        },
+      },
+      seq: 1,
+    });
+    store.traces.createSpan({
+      id: "span_stage_1",
+      runId: "run_traced_1",
+      parentId: "span_root_1",
+      name: "stage.agent.wait",
+      kind: "stage",
+      status: "ok",
+      startedAt: 1_200,
+      endedAt: 2_800,
+      durationMs: 1_600,
+      attributes: { contentStored: false },
+      seq: 2,
+    });
+    store.traces.createSpan({
+      id: "span_tool_1",
+      runId: "run_traced_1",
+      parentId: "span_stage_1",
+      name: "tool.read",
+      kind: "tool",
+      status: "ok",
+      startedAt: 1_300,
+      endedAt: 1_500,
+      durationMs: 200,
+      attributes: { toolName: "read", callId: "call_1", contentStored: false },
+      seq: 3,
+    });
+    store.traces.createSpan({
+      id: "span_root_2",
+      runId: "run_traced_2",
+      parentId: null,
+      name: "run",
+      kind: "run",
+      status: "error",
+      startedAt: 5_000,
+      endedAt: 5_200,
+      durationMs: 200,
+      attributes: { contentStored: false, error: "provider.transport: ECONNREFUSED" },
+      seq: 1,
+    });
+    store.traces.createSpan({
+      id: "span_root_untraced",
+      runId: "run_untraced",
+      parentId: null,
+      name: "not-a-root",
+      kind: "stage",
+      status: "ok",
+      startedAt: 6_000,
+      endedAt: 6_100,
+      durationMs: 100,
+      attributes: {},
+      seq: 1,
+    });
+
+    const all = store.traces.listSummaries({ limit: 10 });
+    expect(all.total).toBe(2);
+    expect(all.entries.map((entry) => entry.runId)).toEqual(["run_traced_2", "run_traced_1"]);
+    expect(all.projects).toEqual(["demo", "other"]);
+    expect(all.entries[1]).toMatchObject({
+      runId: "run_traced_1",
+      chatKey: "private:20000",
+      projectId: "demo",
+      actorQq: 20000,
+      status: "completed",
+      startedAt: 1_000,
+      finishedAt: 3_000,
+      durationMs: 2_000,
+      agent: "qq-code",
+      model: "opencode-go/deepseek-v4.1-flash",
+      trigger: { type: "keyword", keyword: "蓝色大肥鱼" },
+      usage: {
+        cost: 0.01,
+        tokens: { input: 100, output: 20, reasoning: 5, cacheRead: 0, cacheWrite: 0 },
+      },
+      spanCount: 3,
+      toolCount: 1,
+      contentStored: false,
+    });
+
+    expect(
+      store.traces
+        .listSummaries({ limit: 10, status: "failed" })
+        .entries.map((entry) => entry.runId),
+    ).toEqual(["run_traced_2"]);
+    expect(
+      store.traces
+        .listSummaries({ limit: 10, projectId: "demo" })
+        .entries.map((entry) => entry.runId),
+    ).toEqual(["run_traced_1"]);
+    expect(
+      store.traces.listSummaries({ limit: 10, actorQq: 20001 }).entries.map((entry) => entry.runId),
+    ).toEqual(["run_traced_2"]);
+    expect(
+      store.traces
+        .listSummaries({ limit: 10, from: 4_000, to: 5_000 })
+        .entries.map((entry) => entry.runId),
+    ).toEqual(["run_traced_2"]);
+
+    const page = store.traces.listSummaries({ limit: 1, offset: 1 });
+    expect(page.total).toBe(2);
+    expect(page.entries.map((entry) => entry.runId)).toEqual(["run_traced_1"]);
+
+    const detail = store.traces.get("run_traced_1");
+    expect(detail?.run.id).toBe("run_traced_1");
+    expect(detail?.summary).toMatchObject({ runId: "run_traced_1", spanCount: 3, toolCount: 1 });
+    expect(detail?.spans.map((span) => span.id)).toEqual([
+      "span_root_1",
+      "span_stage_1",
+      "span_tool_1",
+    ]);
+    expect(detail?.spans[2]?.attributes).toMatchObject({ callId: "call_1" });
+    expect(store.traces.get("run_untraced")).toBeNull();
+    expect(store.traces.get("run_missing")).toBeNull();
+
+    store.traces.updateSpan("span_tool_1", {
+      status: "error",
+      endedAt: 1_700,
+      durationMs: 400,
+      attributes: { toolName: "read", callId: "call_1", error: "boom", contentStored: false },
+    });
+    const updated = store.traces
+      .listSpans("run_traced_1")
+      .find((span) => span.id === "span_tool_1");
+    expect(updated).toMatchObject({ status: "error", endedAt: 1_700, durationMs: 400 });
+    expect(updated?.attributes).toMatchObject({ error: "boom" });
+    store.close();
+  });
+
+  it("closes open spans and records the close reason", () => {
+    const store = new SqliteStore(":memory:");
+    store.runs.create({
+      id: "run_open",
+      chatKey: "private:20000",
+      projectId: "demo",
+      sessionId: null,
+      actorQq: 20000,
+      status: "running",
+      startedAt: 1_000,
+      finishedAt: null,
+      stopReason: null,
+      error: null,
+      usageJson: null,
+    });
+    store.traces.createSpan({
+      id: "open_root",
+      runId: "run_open",
+      parentId: null,
+      name: "run",
+      kind: "run",
+      status: "running",
+      startedAt: 1_000,
+      attributes: { contentStored: false },
+      seq: 1,
+    });
+    store.traces.createSpan({
+      id: "open_child",
+      runId: "run_open",
+      parentId: "open_root",
+      name: "stage.lock",
+      kind: "stage",
+      status: "running",
+      startedAt: 1_100,
+      attributes: { contentStored: false },
+      seq: 2,
+    });
+    store.traces.createSpan({
+      id: "closed_child",
+      runId: "run_open",
+      parentId: "open_root",
+      name: "stage.queue.wait",
+      kind: "stage",
+      status: "ok",
+      startedAt: 1_000,
+      endedAt: 1_050,
+      durationMs: 50,
+      attributes: { contentStored: false },
+      seq: 3,
+    });
+    expect(store.traces.listOpenRunIds()).toEqual(["run_open"]);
+    expect(store.traces.closeOpenSpans("run_open", 2_000, "cancelled", "recovery")).toBe(2);
+    expect(store.traces.listOpenRunIds()).toEqual([]);
+    const spans = store.traces.listSpans("run_open");
+    const root = spans.find((span) => span.id === "open_root");
+    const child = spans.find((span) => span.id === "open_child");
+    const closed = spans.find((span) => span.id === "closed_child");
+    expect(root).toMatchObject({
+      status: "cancelled",
+      endedAt: 2_000,
+      durationMs: 1_000,
+      attributes: { closedBy: "recovery" },
+    });
+    expect(child).toMatchObject({
+      status: "cancelled",
+      endedAt: 2_000,
+      durationMs: 900,
+      attributes: { closedBy: "recovery" },
+    });
+    expect(closed).toMatchObject({ status: "ok", endedAt: 1_050, durationMs: 50 });
+    expect(closed?.attributes.closedBy).toBeUndefined();
+    expect(store.traces.closeOpenSpans("run_open", 3_000, "error")).toBe(0);
+    store.close();
+  });
+
+  it("cascades trace spans when retained runs are pruned", () => {
+    const store = new SqliteStore(":memory:");
+    store.runs.create({
+      id: "run_old_trace",
+      chatKey: "private:20000",
+      projectId: "demo",
+      sessionId: null,
+      actorQq: 20000,
+      status: "completed",
+      startedAt: 100,
+      finishedAt: 200,
+      stopReason: null,
+      error: null,
+      usageJson: null,
+    });
+    store.traces.createSpan({
+      id: "old_root",
+      runId: "run_old_trace",
+      parentId: null,
+      name: "run",
+      kind: "run",
+      status: "ok",
+      startedAt: 100,
+      endedAt: 200,
+      durationMs: 100,
+      attributes: { contentStored: false },
+      seq: 1,
+    });
+    store.traces.createSpan({
+      id: "old_child",
+      runId: "run_old_trace",
+      parentId: "old_root",
+      name: "stage.collect",
+      kind: "stage",
+      status: "ok",
+      startedAt: 150,
+      endedAt: 180,
+      durationMs: 30,
+      attributes: { contentStored: false },
+      seq: 2,
+    });
+    expect(store.runs.prune(1_000)).toBe(1);
+    expect(store.traces.listSpans("run_old_trace")).toEqual([]);
+    expect(store.traces.get("run_old_trace")).toBeNull();
+    expect(store.traces.listSummaries({ limit: 10 }).total).toBe(0);
+    store.close();
   });
 });

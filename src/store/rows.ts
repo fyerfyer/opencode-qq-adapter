@@ -8,6 +8,7 @@ import type {
   RunStatus,
 } from "../domain/conversation.js";
 import type { ApprovalDecision } from "../domain/permission.js";
+import type { TraceSpanKind, TraceSpanRecord, TraceSpanStatus } from "../domain/trace.js";
 
 export interface ConversationRow {
   chat_key: string;
@@ -65,6 +66,20 @@ export interface AuditRow {
   project_id: string | null;
   action: string;
   detail_json: string;
+}
+
+export interface TraceSpanRow {
+  id: string;
+  run_id: string;
+  parent_id: string | null;
+  name: string;
+  kind: TraceSpanKind;
+  status: TraceSpanStatus;
+  started_at: number;
+  ended_at: number | null;
+  duration_ms: number | null;
+  attributes_json: string;
+  seq: number;
 }
 
 export interface UsageRow {
@@ -197,6 +212,22 @@ export function mapAdminSession(row: AdminSessionRow): AdminSessionRecord {
   };
 }
 
+export function mapTraceSpan(row: TraceSpanRow): TraceSpanRecord {
+  return {
+    id: row.id,
+    runId: row.run_id,
+    parentId: row.parent_id,
+    name: row.name,
+    kind: row.kind,
+    status: row.status,
+    startedAt: row.started_at,
+    endedAt: row.ended_at,
+    durationMs: row.duration_ms,
+    attributes: parseJsonRecord(row.attributes_json),
+    seq: row.seq,
+  };
+}
+
 export function mapUsage(row: UsageRow): DailyUsage {
   return {
     day: row.day,
@@ -226,6 +257,13 @@ function parseStringArray(value: string): string[] {
   } catch {
     return [];
   }
+}
+
+function parseJsonRecord(value: string): Record<string, unknown> {
+  const parsed = parseJson(value);
+  return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : {};
 }
 
 function parseJson(value: string): unknown {

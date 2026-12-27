@@ -31,8 +31,8 @@ OpenCode V2 service
 - 目录 KeyedMutex：同一目标目录跨 QQ 会话串行执行；进程退出自然释放，不持久化。
 - 群聊零配置：任何已授权 QQ 在私聊或群里都按同一套权限使用；群内默认每人独立会话，@bot 可全局配置；可选 `groups` 白名单与 `triggers` 声明式 @/引用/关键词触发（大小写不敏感包含匹配，冷却、小时配额；WebUI 设置 → 触发规则可添加/删除关键词与开关）。
 - 每日预算/限流、owner 告警；出站消息按 chat 串行排队并有界重试（OutboundQueue）。
-- SQLite 持久化会话、RunQueue、审批、用量和审计；重启对账不重放。
-- 本机 WebUI：登录、状态、成员/项目、Agents、插件、审计/用量筛选分页与趋势、YAML 高级编辑、触发规则管理、OpenCode MCP/Skills 资源管理、NapCat 实时登录二维码与带 token 的 NapCat WebUI 入口。
+- SQLite 持久化会话、RunQueue、审批、用量、业务审计与 Agent Run Trace（`trace_spans`）；重启对账不重放。
+- 本机 WebUI：登录、状态、成员/项目、Agents、插件、审计（页内「事件日志 / Agent 运行」tabs：Agent Run 调用树/瀑布、LLM/工具/MCP/审批/投递 spans 详情，默认不保存 prompt/回复/工具原文）/用量筛选分页与趋势、YAML 高级编辑、触发规则管理、OpenCode MCP/Skills 资源管理、NapCat 实时登录二维码与带 token 的 NapCat WebUI 入口。
 - 桌面入口（不做 Electron）：`deploy/desktop/` 提供 `opencode-qq` 启动器、`.desktop`、图标与 `install.sh`；`opencode-qq open` 确保 bridge 运行后用 Chrome/Chromium `--app` 独立窗口打开 `/admin`（已存在窗口聚焦，缺 Chrome 回退 `xdg-open`），并支持 `start/stop/restart/status/logs/doctor/rebuild/install/uninstall`。
 - Runtime Plugin SDK：命令、hooks、独立数据目录、文本/图片/文件发送、`ownerQqs`/trigger 元数据。
 - 可选 Roleplay 插件：Character Card V2/V3、世界书、表情包、Markdown 记忆和分段延迟回复。
@@ -235,7 +235,7 @@ http://127.0.0.1:8787/admin
 - NapCat 登录面板（概览卡片与「设置 → 连接」）：未登录时显示实时二维码、带 `?token=` 的 NapCat WebUI 地址（复制/新窗口打开）与登录状态，登录后显示 QQ 账号并折叠二维码；OneBot 连接但 QQ 离线（`online=false`，常见于主机休眠/风控）时显示「QQ 已离线」与恢复指引，`/health` 降为 `degraded` 并通知 owner；token 仅经已登录管理 API 返回，不写日志/审计；
 - 成员、项目（只选择 Agent）、Agents（Prompt、模型、新建/删除，删除前自动备份）、实时 OpenCode Agents 列表与当前 profile 路径；
 - 插件启停、ZIP 安装、本地目录注册、更新/回滚/卸载；
-- 审计、用量和 YAML 配置编辑；
+- 审计（事件日志 + Agent 运行 Trace：按 run 查看 LLM step、工具/MCP、审批、回复格式化与投递耗时/错误，默认 `logging.store_prompt_content: false` 不保存原文内容；开启后保存脱敏截断预览）、用量和 YAML 配置编辑；
 - Roleplay 插件自己的角色卡、世界书、表情包、记忆和绑定管理页。
 
 ### 桌面入口
@@ -281,7 +281,8 @@ opencode-qq admin reset-password --config ~/.config/opencode-qq/config.yaml
 | `projects.<id>.path` | 项目绝对路径 |
 | `projects.<id>.agent` | 项目选择的 OpenCode Agent；`null` 继承 `opencode.default_agent`。模型由该 Agent frontmatter 决定 |
 | `chat.enabled` | 是否启用内置 `@chat` 问答模式；`chat.agent` 指定其 Agent（可空继承默认） |
-| `logging.audit_retention_days` / `run_retention_days` / `approval_retention_days` | 审计/运行记录/审批保留天数（默认 90/90/30） |
+| `logging.audit_retention_days` / `run_retention_days` / `approval_retention_days` | 审计/运行记录（含关联 Agent Trace）/审批保留天数（默认 90/90/30）；run 清理时 `trace_spans` 级联删除 |
+| `logging.store_prompt_content` | 默认 `false`：Agent Trace 只存结构/字数/耗时/模型/工具名/错误摘要，不存用户原文、回复、工具 input/output；设为 `true` 才保存有界脱敏预览（仍受 `logging.redact` 约束） |
 | `features.images` / `files` | 入站图片、出站文件开关 |
 | `storage.database_path` | SQLite 路径 |
 | `storage.plugins_dir` | 插件代码/数据根目录 |

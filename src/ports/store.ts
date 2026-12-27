@@ -8,6 +8,15 @@ import type {
   RunRecord,
   RunStatus,
 } from "../domain/conversation.js";
+import type {
+  TraceDetail,
+  TraceQuery,
+  TraceSpanCreate,
+  TraceSpanRecord,
+  TraceSpanStatus,
+  TraceSpanUpdate,
+  TraceSummaryPage,
+} from "../domain/trace.js";
 
 export interface UsageDelta {
   inputTokens: number;
@@ -107,6 +116,23 @@ export interface StorePort {
     listRecent(limit: number): AuditRecord[];
     query(input: AuditQuery): AuditQueryResult;
     prune(before: number): number;
+  };
+  traces: {
+    createSpan(span: TraceSpanCreate): void;
+    updateSpan(id: string, patch: TraceSpanUpdate): void;
+    /** Returns the traced run with all spans, or null when the run has no trace. */
+    get(runId: string): TraceDetail | null;
+    listSpans(runId: string): TraceSpanRecord[];
+    listSummaries(input: TraceQuery): TraceSummaryPage;
+    /** Close every open span of a run; returns the number of spans updated. */
+    closeOpenSpans(
+      runId: string,
+      at: number,
+      status: TraceSpanStatus,
+      closedBy?: "run_end" | "recovery",
+    ): number;
+    /** Run IDs that still own at least one open span. */
+    listOpenRunIds(): string[];
   };
   usage: {
     recordPrompt(day: string, actorQq: number, projectId: string): void;

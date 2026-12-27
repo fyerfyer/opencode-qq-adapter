@@ -4,6 +4,11 @@ import type { AppConfig } from "../config/schema.js";
 import type { ConversationRecord, RunRecord } from "../domain/conversation.js";
 import type { IncomingMessage } from "../domain/message.js";
 import type { AuditTrail } from "../observability/audit.js";
+import {
+  type PendingBeforePromptStage,
+  type PendingProfileStage,
+  TraceTrail,
+} from "../observability/trace.js";
 import type { PluginHost } from "../plugins/host.js";
 import type { PluginConversationProfile } from "../plugins/sdk.js";
 import type { QuotaService } from "../policy/quota.js";
@@ -42,6 +47,7 @@ export class ConversationManager {
   readonly #plugins: PluginHost | undefined;
   readonly #maintenance: ConversationMaintenance;
   readonly #preferences: ConversationPreferences;
+  readonly #trace: TraceTrail;
   #recoveredRuns = 0;
   #started = false;
 
@@ -55,6 +61,7 @@ export class ConversationManager {
       quota?: QuotaService;
       audit?: AuditTrail;
       plugins?: PluginHost;
+      trace?: TraceTrail;
       onRunFailed?: (active: ActiveRun, error: string) => void;
     } = {},
   ) {
@@ -66,6 +73,7 @@ export class ConversationManager {
     this.#quota = options.quota;
     this.#audit = options.audit;
     this.#plugins = options.plugins;
+    this.#trace = options.trace ?? new TraceTrail({ config, store, logger });
     this.#queue = new SqliteRunQueue(store);
     const directoryMutex = new KeyedMutex();
     this.#maintenance = new ConversationMaintenance({
@@ -101,7 +109,7 @@ export class ConversationManager {
         bindSession: (sessionId, active) => this.#scheduler.bindSession(sessionId, active),
         unbindSession: (sessionId) => this.#scheduler.unbindSession(sessionId),
         formatReply: async (active, text) =>
-          (await this.#plugins?.formatReply(active, text)) ?? null,
+          this.#plugins === undefined ? null : this.#plugins.formatReplyDetailed(active, text),
         onStarted: (active) => {
           this.#audit?.record({
             ts: Date.now(),
@@ -163,9 +171,20 @@ export class ConversationManager {
               durationMs: Date.now() - active.record.startedAt,
             },
           });
+          this.#trace.finishRun({
+            runId: active.record.id,
+            status,
+            finishedAt: active.record.finishedAt ?? Date.now(),
+            usage: usage !== null ? { cost: usage.cost, tokens: { ...usage.tokens } } : null,
+            error: error ?? active.record.error ?? null,
+            stopReason: active.record.stopReason ?? null,
+            metadata: metadata !== undefined ? { ...metadata } : null,
+            phases: metadata?.phases ?? null,
+            replyText: active.replyText,
+          });
         },
       },
-      { queue: this.#queue, directoryMutex },
+      { queue: this.#queue, directoryMutex, trace: this.#trace },
     );
     this.#recovery = new RunRecovery({
       store,
@@ -184,7 +203,10 @@ export class ConversationManager {
       logger,
       ...(this.#audit !== undefined ? { audit: this.#audit } : {}),
     });
-    this.#unsubscribe = agent.subscribe((event) => this.#scheduler.applyAgentEvent(event));
+    this.#unsubscribe = agent.subscribe((event) => {
+      this.#scheduler.applyAgentEvent(event);
+      this.#trace.observeAgentEvent(event);
+    });
   }
 
   getConversation(chatKey: string): ConversationRecord | null {
@@ -201,6 +223,10 @@ export class ConversationManager {
     this.#started = true;
     const report = await this.#recovery.recover();
     this.#recoveredRuns = report.interrupted;
+    const closedOrphanSpans = this.#trace.closeOrphanSpans();
+    if (closedOrphanSpans > 0) {
+      this.#logger.info({ closedOrphanSpans }, "Closed orphan trace spans during recovery");
+    }
     await this.cleanupOrphanSessions().catch((error) => {
       this.#logger.warn({ err: error }, "Startup orphan session sweep failed");
     });
@@ -254,6 +280,8 @@ export class ConversationManager {
 
     let message = inputMessage;
     let profile: PluginConversationProfile | null = null;
+    let profileStage: PendingProfileStage | undefined;
+    let beforePromptStage: PendingBeforePromptStage | undefined;
     const quotePrefix = formatQuotePromptWithinBudget(
       inputMessage.quote,
       inputMessage.text.length,
@@ -264,14 +292,33 @@ export class ConversationManager {
       .filter((part) => part.length > 0)
       .join("\n\n");
     if (this.#plugins !== undefined) {
+      const resolveStartedAt = Date.now();
       const resolved = await this.#plugins.resolveProfile(inputMessage, projectId);
+      const resolveEndedAt = Date.now();
+      profileStage = {
+        plugins: resolved.plugins,
+        startedAt: resolveStartedAt,
+        endedAt: resolveEndedAt,
+        durationMs: Math.max(0, resolveEndedAt - resolveStartedAt),
+      };
       profile = resolved.profile;
+      const beforeStartedAt = Date.now();
       const injected = await this.#plugins.beforePrompt(
         inputMessage,
         projectId,
         profile,
         contextPrefix,
       );
+      const beforeEndedAt = Date.now();
+      beforePromptStage = {
+        plugins: injected.plugins,
+        injectedChars: injected.injectedChars,
+        originalInjectedChars: injected.originalInjectedChars,
+        truncated: injected.truncated,
+        startedAt: beforeStartedAt,
+        endedAt: beforeEndedAt,
+        durationMs: Math.max(0, beforeEndedAt - beforeStartedAt),
+      };
       if (injected.modified) {
         message = { ...inputMessage, text: injected.text };
         const pluginContext = injected.plugins.length > 0 || injected.truncated;
@@ -337,6 +384,17 @@ export class ConversationManager {
       rawText: inputMessage.text,
       profile,
       now,
+    });
+    const contentStored = this.#config.logging.store_prompt_content;
+    this.#trace.prepareSubmission(runId, {
+      trigger: inputMessage.trigger ?? null,
+      queued,
+      inputChars: inputMessage.text.length,
+      inputImages: inputMessage.images.length,
+      promptChars: message.text.length,
+      ...(profileStage !== undefined ? { profileResolve: profileStage } : {}),
+      ...(beforePromptStage !== undefined ? { beforePrompt: beforePromptStage } : {}),
+      ...(contentStored ? { userText: inputMessage.text, promptText: message.text } : {}),
     });
     this.#scheduler.wake();
     return { accepted: true, runId, queued };

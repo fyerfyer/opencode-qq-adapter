@@ -673,3 +673,75 @@ export interface RoleplayPersonaDetail {
   memoryScopes: RoleplayMemoryScope[];
   bindings: RoleplayBinding[];
 }
+
+export type TraceSpanKind =
+  | "run"
+  | "stage"
+  | "plugin"
+  | "execution"
+  | "llm"
+  | "tool"
+  | "permission"
+  | "delivery";
+
+export type TraceSpanStatus = "pending" | "running" | "waiting" | "ok" | "error" | "cancelled";
+
+export interface TraceUsage {
+  cost: number;
+  tokens: {
+    input: number;
+    output: number;
+    reasoning: number;
+    cacheRead: number;
+    cacheWrite: number;
+  };
+}
+
+export interface TraceSpanRecord {
+  id: string;
+  runId: string;
+  parentId: string | null;
+  name: string;
+  kind: TraceSpanKind;
+  status: TraceSpanStatus;
+  startedAt: number;
+  endedAt: number | null;
+  durationMs: number | null;
+  attributes: Record<string, unknown>;
+  seq: number;
+}
+
+export interface TraceSummary {
+  runId: string;
+  chatKey: string;
+  projectId: string;
+  actorQq: number | null;
+  status: RunStatus;
+  startedAt: number;
+  finishedAt: number | null;
+  durationMs: number | null;
+  agent: string | null;
+  model: string | null;
+  trigger: { type: string; keyword?: string } | null;
+  usage: TraceUsage | null;
+  error: string | null;
+  stopReason: string | null;
+  spanCount: number;
+  toolCount: number;
+  contentStored: boolean;
+}
+
+export interface TraceListResponse {
+  entries: TraceSummary[];
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+  projects: string[];
+}
+
+export interface TraceDetailResponse {
+  run: RunRecord;
+  summary: TraceSummary;
+  spans: TraceSpanRecord[];
+}

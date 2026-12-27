@@ -7,6 +7,7 @@ import { stringify } from "yaml";
 import { App } from "../../src/app.js";
 import { loadConfig } from "../../src/config/loader.js";
 import { buildLogger } from "../../src/observability/logger.js";
+import { TraceTrail } from "../../src/observability/trace.js";
 import { SqliteStore } from "../../src/store/sqlite.js";
 import { FakeAgent, FakeOneBot, makeIncomingMessage, waitFor } from "../helpers/fakes.js";
 
@@ -1442,5 +1443,283 @@ describe("Admin HTTP API", () => {
     const redirect = await fetch(`${harness.baseUrl}/favicon.ico`, { redirect: "manual" });
     expect(redirect.status).toBe(302);
     expect(redirect.headers.get("location")).toBe("/admin/favicon.svg");
+  });
+
+  it("lists, filters and returns agent run traces with validation and auth", async () => {
+    const harness = await startAdminApp();
+    const store = harness.app.store;
+    const startedRun1 = new Date(2026, 0, 5, 12, 0, 0).getTime();
+    const startedRun2 = new Date(2026, 0, 6, 9, 0, 0).getTime();
+    store.runs.create({
+      id: "run_trace_1",
+      chatKey: "private:20000",
+      projectId: "demo",
+      sessionId: "ses_trace_1",
+      actorQq: 20000,
+      status: "completed",
+      startedAt: startedRun1,
+      finishedAt: startedRun1 + 2_000,
+      stopReason: null,
+      error: null,
+      usageJson: JSON.stringify({
+        cost: 0.01,
+        tokens: { input: 100, output: 20, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+      }),
+    });
+    store.traces.createSpan({
+      id: "trace_1_root",
+      runId: "run_trace_1",
+      parentId: null,
+      name: "run",
+      kind: "run",
+      status: "ok",
+      startedAt: startedRun1,
+      endedAt: startedRun1 + 2_000,
+      durationMs: 2_000,
+      attributes: {
+        contentStored: false,
+        trigger: { type: "mention" },
+        agent: "qq-code",
+        model: "fake/model-a",
+        usage: {
+          cost: 0.01,
+          tokens: { input: 100, output: 20, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+        },
+      },
+      seq: 1,
+    });
+    store.traces.createSpan({
+      id: "trace_1_tool",
+      runId: "run_trace_1",
+      parentId: "trace_1_root",
+      name: "tool.read",
+      kind: "tool",
+      status: "ok",
+      startedAt: startedRun1 + 200,
+      endedAt: startedRun1 + 500,
+      durationMs: 300,
+      attributes: { contentStored: false, toolName: "read", callId: "call_1" },
+      seq: 2,
+    });
+    store.runs.create({
+      id: "run_trace_2",
+      chatKey: "private:20001",
+      projectId: "other",
+      sessionId: null,
+      actorQq: 20001,
+      status: "failed",
+      startedAt: startedRun2,
+      finishedAt: startedRun2 + 500,
+      stopReason: null,
+      error: "provider.transport: ECONNREFUSED",
+      usageJson: null,
+    });
+    store.traces.createSpan({
+      id: "trace_2_root",
+      runId: "run_trace_2",
+      parentId: null,
+      name: "run",
+      kind: "run",
+      status: "error",
+      startedAt: startedRun2,
+      endedAt: startedRun2 + 500,
+      durationMs: 500,
+      attributes: { contentStored: false, error: "provider.transport: ECONNREFUSED" },
+      seq: 1,
+    });
+    store.runs.create({
+      id: "run_untraced_contract",
+      chatKey: "private:20000",
+      projectId: "demo",
+      sessionId: null,
+      actorQq: 20000,
+      status: "completed",
+      startedAt: startedRun1,
+      finishedAt: startedRun1 + 100,
+      stopReason: null,
+      error: null,
+      usageJson: null,
+    });
+
+    const unauthorized = await fetch(`${harness.baseUrl}/admin/api/traces`);
+    expect(unauthorized.status).toBe(401);
+
+    const firstPage = await request(harness, "/admin/api/traces?limit=1");
+    expect(firstPage.status).toBe(200);
+    const firstBody = (await firstPage.json()) as {
+      entries: Array<Record<string, unknown>>;
+      total: number;
+      limit: number;
+      offset: number;
+      hasMore: boolean;
+      projects: string[];
+    };
+    expect(firstBody.total).toBe(2);
+    expect(firstBody.limit).toBe(1);
+    expect(firstBody.offset).toBe(0);
+    expect(firstBody.hasMore).toBe(true);
+    expect(firstBody.projects).toEqual(["demo", "other"]);
+    expect(firstBody.entries).toHaveLength(1);
+    expect(firstBody.entries[0]).toMatchObject({
+      runId: "run_trace_2",
+      projectId: "other",
+      status: "failed",
+      durationMs: 500,
+      error: "provider.transport: ECONNREFUSED",
+      spanCount: 1,
+      toolCount: 0,
+      contentStored: false,
+    });
+
+    const secondPage = await request(harness, "/admin/api/traces?limit=1&offset=1");
+    const secondBody = (await secondPage.json()) as typeof firstBody;
+    expect(secondBody.hasMore).toBe(false);
+    expect(secondBody.entries[0]).toMatchObject({
+      runId: "run_trace_1",
+      chatKey: "private:20000",
+      projectId: "demo",
+      actorQq: 20000,
+      status: "completed",
+      startedAt: startedRun1,
+      durationMs: 2_000,
+      agent: "qq-code",
+      model: "fake/model-a",
+      trigger: { type: "mention" },
+      usage: {
+        cost: 0.01,
+        tokens: { input: 100, output: 20, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+      },
+      spanCount: 2,
+      toolCount: 1,
+      contentStored: false,
+    });
+
+    for (const query of [
+      "status=completed",
+      "projectId=demo",
+      "actorQq=20000",
+      "from=2026-01-05&to=2026-01-05",
+    ]) {
+      const filtered = await request(harness, `/admin/api/traces?${query}`);
+      expect(filtered.status).toBe(200);
+      const body = (await filtered.json()) as typeof firstBody;
+      expect(body.total).toBe(1);
+      expect(body.entries[0]).toMatchObject({ runId: "run_trace_1" });
+    }
+    const failedOnly = await request(harness, "/admin/api/traces?status=failed&actorQq=20001");
+    expect(failedOnly.status).toBe(200);
+    const failedBody = (await failedOnly.json()) as typeof firstBody;
+    expect(failedBody.entries.map((entry) => entry.runId)).toEqual(["run_trace_2"]);
+
+    for (const [query, code] of [
+      ["limit=0", "invalid_limit"],
+      ["limit=201", "invalid_limit"],
+      ["offset=-1", "invalid_offset"],
+      ["status=not-a-status", "invalid_request"],
+      ["projectId=bad%20id", "invalid_request"],
+      ["actorQq=123", "invalid_qq"],
+      ["from=2026-02-30", "invalid_from"],
+      ["from=2026-01-06&to=2026-01-05", "invalid_range"],
+    ] as const) {
+      const invalid = await request(harness, `/admin/api/traces?${query}`);
+      expect(invalid.status).toBe(400);
+      const errorBody = (await invalid.json()) as { error: string };
+      expect(errorBody.error).toBe(code);
+    }
+
+    const detail = await request(harness, "/admin/api/traces/run_trace_1");
+    expect(detail.status).toBe(200);
+    const detailBody = (await detail.json()) as {
+      run: { id: string; status: string };
+      summary: { runId: string; spanCount: number; toolCount: number };
+      spans: Array<{ id: string; parentId: string | null; name: string }>;
+    };
+    expect(detailBody.run).toMatchObject({ id: "run_trace_1", status: "completed" });
+    expect(detailBody.summary).toMatchObject({
+      runId: "run_trace_1",
+      spanCount: 2,
+      toolCount: 1,
+    });
+    expect(detailBody.spans.map((span) => span.id)).toEqual(["trace_1_root", "trace_1_tool"]);
+    expect(detailBody.spans[1]).toMatchObject({ parentId: "trace_1_root", name: "tool.read" });
+
+    for (const runId of ["run_untraced_contract", "run_missing_contract"]) {
+      const missing = await request(harness, `/admin/api/traces/${runId}`);
+      expect(missing.status).toBe(404);
+      const missingBody = (await missing.json()) as { error: string; message: string };
+      expect(missingBody.error).toBe("trace_not_found");
+      expect(missingBody.message).toContain("运行追踪不存在");
+    }
+    const invalidId = await request(harness, "/admin/api/traces/bad%20id");
+    expect(invalidId.status).toBe(400);
+
+    const secretStartedAt = new Date(2026, 0, 7, 12, 0, 0).getTime();
+    store.runs.create({
+      id: "run_trace_secret",
+      chatKey: "private:20000",
+      projectId: "demo",
+      sessionId: "ses_secret",
+      actorQq: 20000,
+      status: "running",
+      startedAt: secretStartedAt,
+      finishedAt: null,
+      stopReason: null,
+      error: null,
+      usageJson: null,
+    });
+    const trail = new TraceTrail({
+      config: harness.app.config,
+      store,
+      logger: harness.app.logger,
+    });
+    trail.prepareSubmission("run_trace_secret", {
+      trigger: null,
+      queued: false,
+      inputChars: 17,
+      inputImages: 0,
+      promptChars: 17,
+      userText: "API_SECRET_PROMPT",
+      promptText: "API_SECRET_PROMPT",
+    });
+    trail.startRun({
+      record: {
+        id: "run_trace_secret",
+        chatKey: "private:20000",
+        projectId: "demo",
+        sessionId: "ses_secret",
+        actorQq: 20000,
+        status: "running",
+        startedAt: secretStartedAt,
+        finishedAt: null,
+        stopReason: null,
+        error: null,
+        usageJson: null,
+      },
+      message: { text: "API_SECRET_PROMPT", images: [] },
+      profile: null,
+      replyText: null,
+    });
+    trail.finishRun({
+      runId: "run_trace_secret",
+      status: "completed",
+      finishedAt: secretStartedAt + 500,
+      metadata: { agent: "qq-code", model: "fake/model-a" },
+      replyText: "API_SECRET_REPLY",
+    });
+    store.runs.finish("run_trace_secret", {
+      status: "completed",
+      finishedAt: secretStartedAt + 500,
+    });
+    const secretDetail = await request(harness, "/admin/api/traces/run_trace_secret");
+    expect(secretDetail.status).toBe(200);
+    const secretText = await secretDetail.text();
+    expect(secretText).not.toContain("API_SECRET_PROMPT");
+    expect(secretText).not.toContain("API_SECRET_REPLY");
+    const secretBody = JSON.parse(secretText) as {
+      summary: { contentStored: boolean };
+      spans: Array<{ attributes: Record<string, unknown> }>;
+    };
+    expect(secretBody.summary.contentStored).toBe(false);
+    expect(secretBody.spans.every((span) => span.attributes.contentStored === false)).toBe(true);
   });
 });

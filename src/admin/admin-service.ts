@@ -6,6 +6,7 @@ import type { ConfigReloadResult } from "../config/reload.js";
 import type { AppConfig } from "../config/schema.js";
 import type { ConversationManager } from "../conversation/manager.js";
 import type { AuditEntry } from "../domain/audit.js";
+import type { TraceDetail, TraceQuery, TraceSummaryPage } from "../domain/trace.js";
 import type { AuditTrail } from "../observability/audit.js";
 import type { HealthService } from "../observability/health.js";
 import type { PluginHost } from "../plugins/host.js";
@@ -269,6 +270,14 @@ export class AdminService {
 
   queryUsage(input: UsageRangeQuery): UsageRangeResult {
     return this.#store.usage.queryRange(input);
+  }
+
+  queryTraces(input: TraceQuery): TraceSummaryPage {
+    return this.#store.traces.listSummaries(input);
+  }
+
+  getTrace(runId: string): TraceDetail | null {
+    return this.#store.traces.get(runId);
   }
 
   plugins(): AdminPluginHostStatus {

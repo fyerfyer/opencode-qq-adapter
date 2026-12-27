@@ -39,7 +39,7 @@ async function setup(plan: ResolvedReplyPlan, providedOneBot?: FakeOneBot) {
     store.close();
     logger.flush?.();
   });
-  return { executor, onebot, agent, finished: () => finished };
+  return { executor, onebot, agent, finished: () => finished, store };
 }
 
 function activeRun(): ActiveRun {
@@ -94,8 +94,9 @@ describe("ordered reply plan execution", () => {
         },
       ],
     };
-    const { executor, onebot, finished } = await setup(plan);
+    const { executor, onebot, finished, store } = await setup(plan);
     const active = activeRun();
+    store.runs.create({ ...active.record });
     await executor.execute(active.record.chatKey, active);
 
     expect(onebot.sent.map((message) => message.kind)).toEqual(["reply", "private", "private"]);
@@ -104,6 +105,122 @@ describe("ordered reply plan execution", () => {
     expect(onebot.sent[2]?.segments.map((segment) => segment.type)).toEqual(["image", "text"]);
     expect(onebot.sent[2]?.segments[1]).toMatchObject({ type: "text", text: "图注" });
     expect(finished()?.replyText).toBe("第一段\n第二段\n图注");
+    const spans = store.traces.listSpans("run_reply_plan");
+    const root = spans.find((span) => span.kind === "run");
+    const texts = spans.filter((span) => span.name === "delivery.text");
+    const images = spans.filter((span) => span.name === "delivery.image");
+    expect(texts).toHaveLength(2);
+    expect(images).toHaveLength(1);
+    expect(texts.map((span) => span.attributes.segmentIndex)).toEqual([0, 1]);
+    expect(images[0]).toMatchObject({
+      kind: "delivery",
+      status: "ok",
+      parentId: root?.id,
+    });
+    expect(images[0]?.attributes).toMatchObject({
+      segmentIndex: 2,
+      kind: "image",
+      pluginId: "fixture",
+      bytes: image.length,
+      mime: "image/png",
+      delayMs: 5,
+    });
+    expect(images[0]?.attributes.messageId).toEqual(expect.any(String));
+    const formatSpan = spans.find((span) => span.name === "plugin.formatReply");
+    expect(formatSpan?.attributes).toMatchObject({
+      segments: 3,
+      imageSegments: 1,
+      suppressed: false,
+    });
+  });
+
+  it("records pluginId/warnings on text-only plans and marks hook failures on the span", async () => {
+    const onebot = new FakeOneBot();
+    const successful = await mkdtemp(join(tmpdir(), "qq-reply-plan-outcome-"));
+    const config = makeTestConfig({ projectPath: successful });
+    const successStore = new SqliteStore(":memory:");
+    const logger = buildLogger(config, { env: { NODE_ENV: "test", LOG_LEVEL: "silent" } });
+    const successSender = new MessageSender(onebot, config.qq, logger);
+    const agent = new FakeAgent();
+    agent.answer = "plain answer";
+    const successExecutor = new RunExecutor(config, successStore, agent, successSender, logger, {
+      bindSession: () => undefined,
+      unbindSession: () => undefined,
+      formatReply: async () => ({
+        plan: {
+          segments: [{ kind: "text", text: "第一段" }],
+          warnings: ["sticker judge failed (network)"],
+        },
+        pluginId: "roleplay",
+        warnings: ["sticker judge failed (network)"],
+        error: null,
+      }),
+    });
+    disposers.push(() => {
+      successStore.close();
+      logger.flush?.();
+    });
+    const successActive = activeRun();
+    successActive.record.id = "run_outcome_ok";
+    successStore.runs.create({ ...successActive.record });
+    await successExecutor.execute(successActive.record.chatKey, successActive);
+    expect(onebot.texts()).toContain("第一段");
+    const okSpan = successStore.traces
+      .listSpans("run_outcome_ok")
+      .find((span) => span.name === "plugin.formatReply");
+    expect(okSpan).toMatchObject({ status: "ok" });
+    expect(okSpan?.attributes).toMatchObject({
+      pluginId: "roleplay",
+      plugins: ["roleplay"],
+      segments: 1,
+      warnings: ["sticker judge failed (network)"],
+    });
+
+    const failureRoot = await mkdtemp(join(tmpdir(), "qq-reply-plan-fail-"));
+    const failureConfig = makeTestConfig({ projectPath: failureRoot });
+    const failureStore = new SqliteStore(":memory:");
+    const failureLogger = buildLogger(failureConfig, {
+      env: { NODE_ENV: "test", LOG_LEVEL: "silent" },
+    });
+    const failureSender = new MessageSender(onebot, failureConfig.qq, failureLogger);
+    const failureAgent = new FakeAgent();
+    failureAgent.answer = "raw fallback answer";
+    const failureExecutor = new RunExecutor(
+      failureConfig,
+      failureStore,
+      failureAgent,
+      failureSender,
+      failureLogger,
+      {
+        bindSession: () => undefined,
+        unbindSession: () => undefined,
+        formatReply: async () => ({
+          plan: null,
+          pluginId: "broken-plugin",
+          warnings: [],
+          error: "hook exploded",
+        }),
+      },
+    );
+    disposers.push(() => {
+      failureStore.close();
+      failureLogger.flush?.();
+    });
+    const failActive = activeRun();
+    failActive.record.id = "run_outcome_error";
+    failureStore.runs.create({ ...failActive.record });
+    await failureExecutor.execute(failActive.record.chatKey, failActive);
+    expect(onebot.texts()).toContain("raw fallback answer");
+    const failSpan = failureStore.traces
+      .listSpans("run_outcome_error")
+      .find((span) => span.name === "plugin.formatReply");
+    expect(failSpan).toMatchObject({ status: "error" });
+    expect(failSpan?.attributes).toMatchObject({
+      pluginId: "broken-plugin",
+      plugins: ["broken-plugin"],
+      fallback: true,
+      error: "hook exploded",
+    });
   });
 
   it("continues with later segments when an image send fails", async () => {
@@ -118,7 +235,7 @@ describe("ordered reply plan execution", () => {
         return super.sendPrivate(userId, segments);
       }
     }
-    const { executor, onebot, finished } = await setup(
+    const { executor, onebot, finished, store } = await setup(
       {
         replyText: "before\nafter",
         segments: [
@@ -137,9 +254,23 @@ describe("ordered reply plan execution", () => {
       new FailingImageOneBot(),
     );
     const active = activeRun();
+    store.runs.create({ ...active.record });
     await executor.execute(active.record.chatKey, active);
     expect(onebot.texts()).toEqual(["before", "after"]);
     expect(finished()?.replyText).toBe("before\nafter");
+    const spans = store.traces.listSpans("run_reply_plan");
+    const failedImage = spans.find((span) => span.name === "delivery.image");
+    expect(failedImage?.status).toBe("error");
+    expect(failedImage?.attributes).toMatchObject({
+      segmentIndex: 1,
+      pluginId: "fixture",
+      bytes: 1,
+      error: "image upload failed",
+    });
+    const after = spans.find(
+      (span) => span.name === "delivery.text" && span.attributes.segmentIndex === 2,
+    );
+    expect(after?.status).toBe("ok");
   });
 
   it("suppresses all output for a suppress plan", async () => {

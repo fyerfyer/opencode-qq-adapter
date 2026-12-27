@@ -252,6 +252,7 @@ store.conversations.upsert({
   createdAt: Date.now(),
   lastActiveAt: Date.now(),
 });
+seedTraceFixtures(store);
 const onebot = new FakeOneBot();
 const agent = new FakeAgent();
 agent.models.push({
@@ -293,3 +294,496 @@ const shutdown = async () => {
 };
 process.once("SIGINT", () => void shutdown());
 process.once("SIGTERM", () => void shutdown());
+
+function seedTraceFixtures(store: SqliteStore): void {
+  const now = Date.now();
+  const completedStart = now - 12_000;
+  const completedEnd = completedStart + 9_800;
+  const usage = {
+    cost: 0.0123,
+    tokens: { input: 1200, output: 340, reasoning: 80, cacheRead: 200, cacheWrite: 0 },
+  };
+  store.runs.create({
+    id: "run-fixture-1",
+    chatKey: "private:20000",
+    projectId: "demo",
+    sessionId: "ses_fixture_1",
+    actorQq: 20000,
+    status: "completed",
+    startedAt: completedStart,
+    finishedAt: completedEnd,
+    stopReason: null,
+    error: null,
+    usageJson: JSON.stringify(usage),
+  });
+
+  let seq = 1;
+  const insert = (
+    span: {
+      id: string;
+      parentId: string | null;
+      name: string;
+      kind: string;
+      status: string;
+      startedAt: number;
+      endedAt: number | null;
+      attributes: Record<string, unknown>;
+    },
+    runId = "run-fixture-1",
+  ): void => {
+    store.traces.createSpan({
+      id: span.id,
+      runId,
+      parentId: span.parentId,
+      name: span.name,
+      kind: span.kind as never,
+      status: span.status as never,
+      startedAt: span.startedAt,
+      endedAt: span.endedAt,
+      durationMs: span.endedAt !== null ? Math.max(0, span.endedAt - span.startedAt) : null,
+      attributes: { contentStored: false, ...span.attributes },
+      seq: seq++,
+    });
+  };
+
+  const rootId = "fixture-span-root";
+  const executionId = "fixture-span-execution";
+  const llmId = "fixture-span-llm";
+  const sessionId = "ses_fixture_1";
+  insert({
+    id: rootId,
+    parentId: null,
+    name: "run",
+    kind: "run",
+    status: "ok",
+    startedAt: completedStart,
+    endedAt: completedEnd,
+    attributes: {
+      trigger: { type: "mention" },
+      contentStored: false,
+      inputChars: 18,
+      inputImages: 0,
+      promptChars: 18,
+      profilePlugins: ["roleplay"],
+      pluginProfile: "roleplay",
+      injectedPlugins: ["roleplay"],
+      injectedChars: 520,
+      originalInjectedChars: 520,
+      contextTruncated: false,
+      queued: true,
+      agent: "qq-code",
+      model: "opencode-go/deepseek-v4.1-flash",
+      usage,
+      phases: {
+        queueWaitMs: 320,
+        lockMs: 12,
+        sessionMs: 180,
+        promptMs: 45,
+        waitMs: 8_200,
+        collectMs: 60,
+      },
+      replyChars: 42,
+    },
+  });
+  insert({
+    id: "fixture-span-queue",
+    parentId: rootId,
+    name: "stage.queue.wait",
+    kind: "stage",
+    status: "ok",
+    startedAt: completedStart,
+    endedAt: completedStart + 320,
+    attributes: { queued: true, contentStored: false },
+  });
+  insert({
+    id: "fixture-span-profile",
+    parentId: rootId,
+    name: "plugin.resolveProfile",
+    kind: "plugin",
+    status: "ok",
+    startedAt: completedStart + 20,
+    endedAt: completedStart + 60,
+    attributes: { plugins: ["roleplay"], pluginIds: ["roleplay"], contentStored: false },
+  });
+  insert({
+    id: "fixture-span-before",
+    parentId: rootId,
+    name: "plugin.beforePrompt",
+    kind: "plugin",
+    status: "ok",
+    startedAt: completedStart + 62,
+    endedAt: completedStart + 120,
+    attributes: {
+      plugins: ["roleplay"],
+      pluginIds: ["roleplay"],
+      injectedChars: 520,
+      originalInjectedChars: 520,
+      truncated: false,
+      contentStored: false,
+    },
+  });
+  insert({
+    id: "fixture-span-lock",
+    parentId: rootId,
+    name: "stage.lock",
+    kind: "stage",
+    status: "ok",
+    startedAt: completedStart + 330,
+    endedAt: completedStart + 342,
+    attributes: { lockMs: 12, contentStored: false },
+  });
+  insert({
+    id: "fixture-span-session",
+    parentId: rootId,
+    name: "stage.session",
+    kind: "stage",
+    status: "ok",
+    startedAt: completedStart + 342,
+    endedAt: completedStart + 522,
+    attributes: {
+      sessionId,
+      agent: "qq-code",
+      model: "opencode-go/deepseek-v4.1-flash",
+      contentStored: false,
+    },
+  });
+  insert({
+    id: "fixture-span-prompt",
+    parentId: rootId,
+    name: "stage.prompt",
+    kind: "stage",
+    status: "ok",
+    startedAt: completedStart + 522,
+    endedAt: completedStart + 570,
+    attributes: { sessionId, messageId: "msg_fixture_user", created: completedStart + 522 },
+  });
+  insert({
+    id: "fixture-span-wait",
+    parentId: rootId,
+    name: "stage.agent.wait",
+    kind: "stage",
+    status: "ok",
+    startedAt: completedStart + 570,
+    endedAt: completedStart + 8_770,
+    attributes: { sessionId, timeoutMs: 120_000, contentStored: false },
+  });
+  insert({
+    id: executionId,
+    parentId: "fixture-span-wait",
+    name: "execution",
+    kind: "execution",
+    status: "ok",
+    startedAt: completedStart + 600,
+    endedAt: completedStart + 8_600,
+    attributes: { sessionId, contentStored: false },
+  });
+  insert({
+    id: llmId,
+    parentId: executionId,
+    name: "llm.step",
+    kind: "llm",
+    status: "ok",
+    startedAt: completedStart + 650,
+    endedAt: completedStart + 8_200,
+    attributes: {
+      assistantMessageId: "msg_fixture_assistant_1",
+      sessionId,
+      agent: "qq-code",
+      model: "opencode-go/deepseek-v4.1-flash",
+      providerId: "opencode-go",
+      modelId: "deepseek-v4.1-flash",
+      finish: "stop",
+      cost: 0.0085,
+      tokens: { input: 900, output: 240, reasoning: 60, cacheRead: 120, cacheWrite: 0 },
+      files: ["src/app.ts"],
+      contentStored: false,
+    },
+  });
+  insert({
+    id: "fixture-span-tool-read",
+    parentId: llmId,
+    name: "tool.read",
+    kind: "tool",
+    status: "ok",
+    startedAt: completedStart + 1_200,
+    endedAt: completedStart + 1_700,
+    attributes: {
+      toolName: "read",
+      callId: "call_read_1",
+      sessionId,
+      assistantMessageId: "msg_fixture_assistant_1",
+      source: "tool",
+      executed: true,
+      inputChars: 48,
+      outputChars: 420,
+      resultPartTypes: ["text"],
+      contentStored: false,
+    },
+  });
+  insert({
+    id: "fixture-span-tool-mcp",
+    parentId: llmId,
+    name: "tool.mcp__github__search",
+    kind: "tool",
+    status: "ok",
+    startedAt: completedStart + 1_800,
+    endedAt: completedStart + 2_500,
+    attributes: {
+      toolName: "mcp__github__search",
+      callId: "call_mcp_1",
+      sessionId,
+      assistantMessageId: "msg_fixture_assistant_1",
+      source: "mcp",
+      mcpServer: "github",
+      executed: true,
+      inputChars: 37,
+      outputChars: 820,
+      resultPartTypes: ["text"],
+      contentStored: false,
+    },
+  });
+  insert({
+    id: "fixture-span-permission",
+    parentId: executionId,
+    name: "permission.shell",
+    kind: "permission",
+    status: "ok",
+    startedAt: completedStart + 2_600,
+    endedAt: completedStart + 5_200,
+    attributes: {
+      approvalRequestId: "per_fixture_1",
+      action: "shell",
+      sessionId,
+      resources: ["git status"],
+      resourceCount: 1,
+      reply: "once",
+      contentStored: false,
+    },
+  });
+  insert({
+    id: "fixture-span-collect",
+    parentId: rootId,
+    name: "stage.collect",
+    kind: "stage",
+    status: "ok",
+    startedAt: completedStart + 8_780,
+    endedAt: completedStart + 8_840,
+    attributes: {
+      textChars: 42,
+      toolCalls: 2,
+      agent: "qq-code",
+      model: "opencode-go/deepseek-v4.1-flash",
+      contentStored: false,
+    },
+  });
+  insert({
+    id: "fixture-span-format",
+    parentId: rootId,
+    name: "plugin.formatReply",
+    kind: "plugin",
+    status: "ok",
+    startedAt: completedStart + 8_845,
+    endedAt: completedStart + 8_910,
+    attributes: {
+      pluginId: "roleplay",
+      plugins: ["roleplay"],
+      segments: 3,
+      suppressed: false,
+      imageSegments: 1,
+      replyChars: 42,
+      contentStored: false,
+    },
+  });
+  insert({
+    id: "fixture-span-delivery-1",
+    parentId: rootId,
+    name: "delivery.text",
+    kind: "delivery",
+    status: "ok",
+    startedAt: completedStart + 8_920,
+    endedAt: completedStart + 9_050,
+    attributes: {
+      segmentIndex: 0,
+      kind: "text",
+      chars: 18,
+      delayMs: 0,
+      messageId: "9001",
+      contentStored: false,
+    },
+  });
+  insert({
+    id: "fixture-span-delivery-2",
+    parentId: rootId,
+    name: "delivery.text",
+    kind: "delivery",
+    status: "ok",
+    startedAt: completedStart + 9_060,
+    endedAt: completedStart + 9_200,
+    attributes: {
+      segmentIndex: 1,
+      kind: "text",
+      chars: 20,
+      delayMs: 120,
+      messageId: "9002",
+      contentStored: false,
+    },
+  });
+  insert({
+    id: "fixture-span-delivery-3",
+    parentId: rootId,
+    name: "delivery.image",
+    kind: "delivery",
+    status: "ok",
+    startedAt: completedStart + 9_250,
+    endedAt: completedStart + 9_600,
+    attributes: {
+      segmentIndex: 2,
+      kind: "image",
+      pluginId: "roleplay",
+      bytes: 1_234,
+      mime: "image/png",
+      delayMs: 120,
+      captionChars: 4,
+      messageId: "9003",
+      contentStored: false,
+    },
+  });
+
+  seq = 1;
+  const failedStart = now - 20_000;
+  const failedEnd = now - 16_000;
+  store.runs.create({
+    id: "run-fixture-failed",
+    chatKey: "private:20000",
+    projectId: "roleplay",
+    sessionId: "ses_fixture_failed",
+    actorQq: 20000,
+    status: "failed",
+    startedAt: failedStart,
+    finishedAt: failedEnd,
+    stopReason: null,
+    error: "provider.transport: ECONNREFUSED",
+    usageJson: null,
+  });
+  const failedRootId = "fixture-span-failed-root";
+  insert(
+    {
+      id: failedRootId,
+      parentId: null,
+      name: "run",
+      kind: "run",
+      status: "error",
+      startedAt: failedStart,
+      endedAt: failedEnd,
+      attributes: {
+        trigger: { type: "keyword", keyword: "蓝色大肥鱼" },
+        contentStored: false,
+        inputChars: 12,
+        inputImages: 0,
+        promptChars: 12,
+        profilePlugins: ["roleplay"],
+        pluginProfile: "roleplay",
+        injectedPlugins: ["roleplay"],
+        injectedChars: 300,
+        contextTruncated: false,
+        queued: false,
+        agent: "qq-code",
+        model: "opencode-go/deepseek-v4.1-flash",
+        phases: {
+          queueWaitMs: 10,
+          lockMs: 5,
+          sessionMs: 80,
+          promptMs: 30,
+          waitMs: 3_500,
+          collectMs: 10,
+        },
+        error: "provider.transport: ECONNREFUSED",
+      },
+    },
+    "run-fixture-failed",
+  );
+  insert(
+    {
+      id: "fixture-span-failed-queue",
+      parentId: failedRootId,
+      name: "stage.queue.wait",
+      kind: "stage",
+      status: "ok",
+      startedAt: failedStart,
+      endedAt: failedStart + 10,
+      attributes: { queued: false, contentStored: false },
+    },
+    "run-fixture-failed",
+  );
+  insert(
+    {
+      id: "fixture-span-failed-session",
+      parentId: failedRootId,
+      name: "stage.session",
+      kind: "stage",
+      status: "ok",
+      startedAt: failedStart + 15,
+      endedAt: failedStart + 95,
+      attributes: { sessionId: "ses_fixture_failed", contentStored: false },
+    },
+    "run-fixture-failed",
+  );
+  insert(
+    {
+      id: "fixture-span-failed-prompt",
+      parentId: failedRootId,
+      name: "stage.prompt",
+      kind: "stage",
+      status: "ok",
+      startedAt: failedStart + 95,
+      endedAt: failedStart + 125,
+      attributes: { sessionId: "ses_fixture_failed", contentStored: false },
+    },
+    "run-fixture-failed",
+  );
+  insert(
+    {
+      id: "fixture-span-failed-wait",
+      parentId: failedRootId,
+      name: "stage.agent.wait",
+      kind: "stage",
+      status: "error",
+      startedAt: failedStart + 125,
+      endedAt: failedStart + 3_625,
+      attributes: {
+        sessionId: "ses_fixture_failed",
+        error: "provider.transport: ECONNREFUSED",
+      },
+    },
+    "run-fixture-failed",
+  );
+  insert(
+    {
+      id: "fixture-span-failed-execution",
+      parentId: "fixture-span-failed-wait",
+      name: "execution",
+      kind: "execution",
+      status: "error",
+      startedAt: failedStart + 140,
+      endedAt: failedStart + 3_600,
+      attributes: {
+        sessionId: "ses_fixture_failed",
+        error: "provider.transport: ECONNREFUSED",
+      },
+    },
+    "run-fixture-failed",
+  );
+  insert(
+    {
+      id: "fixture-span-failed-collect",
+      parentId: failedRootId,
+      name: "stage.collect",
+      kind: "stage",
+      status: "error",
+      startedAt: failedStart + 3_635,
+      endedAt: failedStart + 3_645,
+      attributes: { error: "provider.transport: ECONNREFUSED", contentStored: false },
+    },
+    "run-fixture-failed",
+  );
+}

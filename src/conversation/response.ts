@@ -1,4 +1,4 @@
-import type { AgentMessage, AgentPort } from "../ports/agent.js";
+import type { AgentMessage, AgentPort, AgentToolCall } from "../ports/agent.js";
 import type { ActiveRun, RunUsage } from "./types.js";
 
 export interface CollectedResponse {
@@ -7,6 +7,8 @@ export interface CollectedResponse {
   usage: RunUsage | null;
   agent: string | null;
   model: string | null;
+  /** Tool call parts from assistant messages relevant to this run. */
+  toolCalls: AgentToolCall[];
 }
 
 /** Extract assistant text/usage from messages created by the current prompt. */
@@ -34,6 +36,7 @@ export async function collectResponse(
       usage: active.usage,
       agent: null,
       model: null,
+      toolCalls: [],
     };
   }
   const latest = assistant[0];
@@ -49,6 +52,7 @@ export async function collectResponse(
     usage: usage ?? active.usage,
     agent: assistant.find((entry) => entry.agent !== null)?.agent ?? latest?.agent ?? null,
     model: assistant.find((entry) => entry.model !== null)?.model ?? latest?.model ?? null,
+    toolCalls: assistant.flatMap((entry) => entry.toolCalls ?? []),
   };
 }
 

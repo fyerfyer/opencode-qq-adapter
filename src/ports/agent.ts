@@ -45,6 +45,21 @@ export interface AgentPromptReceipt {
   created: number;
 }
 
+export interface AgentToolCall {
+  id: string;
+  name: string;
+  status: "completed" | "error" | "running" | "streaming";
+  input?: unknown;
+  outputPreview?: string;
+  errorPreview?: string;
+  created: number;
+  ran?: number;
+  completed?: number;
+  metadata?: Record<string, unknown>;
+  /** Assistant message that owns this tool part, when known. */
+  assistantMessageId?: string;
+}
+
 export interface AgentMessage {
   id: string;
   type: string;
@@ -61,6 +76,8 @@ export interface AgentMessage {
     cacheRead: number;
     cacheWrite: number;
   } | null;
+  /** Tool calls recorded in an assistant message's content parts. */
+  toolCalls?: AgentToolCall[];
 }
 
 export interface AgentEvent {

@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { Logger } from "pino";
 import type { IncomingMessage } from "../domain/message.js";
+import type { TraceTrail } from "../observability/trace.js";
 import type { MessageSender } from "../qq/sender.js";
 import type { ResolvedReplyPlan } from "./reply-plan.js";
 import { type ActiveRun, RunStoppedError } from "./types.js";
@@ -9,10 +10,12 @@ import { type ActiveRun, RunStoppedError } from "./types.js";
 export class ReplyDelivery {
   readonly #sender: MessageSender;
   readonly #logger: Logger;
+  readonly #trace: TraceTrail | undefined;
 
-  constructor(options: { sender: MessageSender; logger: Logger }) {
+  constructor(options: { sender: MessageSender; logger: Logger; trace?: TraceTrail }) {
     this.#sender = options.sender;
     this.#logger = options.logger;
+    this.#trace = options.trace;
   }
 
   async sendPlan(
@@ -36,20 +39,63 @@ export class ReplyDelivery {
         if (active.stopRequested) throw new RunStoppedError();
       }
       if (segment.kind === "text") {
-        if (!sentAny) {
-          await this.#sender.reply(message.chat, message.id, segment.text);
+        const sendText = () =>
+          sentAny
+            ? this.#sender.send(message.chat, segment.text, { mention: false })
+            : this.#sender.reply(message.chat, message.id, segment.text);
+        if (this.#trace !== undefined) {
+          await this.#trace.withSpan(
+            active.record.id,
+            {
+              name: "delivery.text",
+              kind: "delivery",
+              attributes: {
+                segmentIndex: index,
+                kind: "text",
+                chars: segment.text.length,
+                delayMs: segment.delayMs ?? 0,
+                textPreview: segment.text,
+              },
+              finishAttributes: (result) => ({ messageId: result.messageId }),
+            },
+            sendText,
+          );
         } else {
-          await this.#sender.send(message.chat, segment.text, { mention: false });
+          await sendText();
         }
         sentAny = true;
       } else {
-        try {
-          await this.#sender.sendImage(
+        const sendImage = () =>
+          this.#sender.sendImage(
             message.chat,
             segment.dataUri,
             segment.caption ?? "",
             sentAny ? { mention: false } : { messageId: message.id },
           );
+        try {
+          if (this.#trace !== undefined) {
+            await this.#trace.withSpan(
+              active.record.id,
+              {
+                name: "delivery.image",
+                kind: "delivery",
+                attributes: {
+                  segmentIndex: index,
+                  kind: "image",
+                  pluginId: segment.pluginId,
+                  bytes: segment.bytes,
+                  mime: segment.mime,
+                  delayMs: segment.delayMs ?? 0,
+                  captionChars: (segment.caption ?? "").length,
+                  captionPreview: segment.caption ?? "",
+                },
+                finishAttributes: (result) => ({ messageId: result.messageId }),
+              },
+              sendImage,
+            );
+          } else {
+            await sendImage();
+          }
           sentAny = true;
         } catch (error) {
           this.#logger.warn(

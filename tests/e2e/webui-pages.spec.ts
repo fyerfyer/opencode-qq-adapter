@@ -329,3 +329,136 @@ test("agents page creates and deletes a custom agent with confirmation", async (
   await expect(page.getByText(/Agent 已删除/).first()).toBeVisible();
   await expect(page.getByText("temp-delete-agent.md")).toHaveCount(0);
 });
+
+test("audit Agent 运行 tab lists traces, filters, opens the drawer tree and span details", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await login(page);
+  await page.goto("/admin/audit?tab=traces");
+
+  await expect(page.getByRole("tab", { name: "Agent 运行" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const completedRow = page.getByRole("button", { name: "查看运行追踪：run-fixture-1" });
+  const failedRow = page.getByRole("button", { name: "查看运行追踪：run-fixture-failed" });
+  await expect(completedRow).toBeVisible();
+  await expect(failedRow).toBeVisible();
+
+  await page.getByRole("combobox", { name: "状态筛选" }).click();
+  await page.getByRole("option", { name: /失败 \(failed\)/ }).click();
+  await expect(failedRow).toBeVisible();
+  await expect(completedRow).toHaveCount(0);
+  await page.getByRole("button", { name: "重置" }).click();
+  await expect(completedRow).toBeVisible();
+
+  await page.getByRole("combobox", { name: "项目筛选" }).click();
+  await page.getByRole("option", { name: "roleplay" }).click();
+  await expect(failedRow).toBeVisible();
+  await expect(completedRow).toHaveCount(0);
+  await page.getByRole("button", { name: "重置" }).click();
+  await expect(completedRow).toBeVisible();
+
+  await completedRow.click();
+  await expect(page).toHaveURL(/tab=traces/);
+  await expect(page).toHaveURL(/run=run-fixture-1/);
+  const drawer = page.getByRole("dialog");
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByText("run-fixture-1", { exact: true })).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "查看 span tool.read" })).toHaveCount(0);
+  await drawer.getByRole("button", { name: "全部展开" }).click();
+  for (const label of [
+    "llm.step",
+    "tool.read",
+    "tool.mcp__github__search",
+    "permission.shell",
+    "delivery.text",
+    "delivery.image",
+  ]) {
+    await expect(drawer.getByText(label, { exact: true }).first()).toBeVisible();
+  }
+  await expect(drawer.getByText("MCP · github", { exact: true })).toBeVisible();
+  await expect(drawer.getByText(/内容未保存/).first()).toBeVisible();
+
+  await drawer.getByRole("button", { name: "查看 span tool.mcp__github__search" }).click();
+  await expect(drawer.getByText("Span 详情", { exact: true })).toBeVisible();
+  await expect(drawer.getByText(/Attributes JSON/)).toBeVisible();
+  await expect(drawer.getByText(/"mcpServer": "github"/)).toBeVisible();
+  await drawer.getByRole("button", { name: "复制 JSON" }).click();
+  await expect(page.getByText(/Span JSON 已复制/).first()).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("mcpServer");
+
+  await drawer.getByRole("button", { name: "全部折叠" }).click();
+  await expect(drawer.getByRole("button", { name: "查看 span tool.read" })).toHaveCount(0);
+  await drawer.getByRole("button", { name: "全部展开" }).click();
+  await expect(drawer.getByRole("button", { name: "查看 span tool.read" })).toBeVisible();
+  await drawer.getByRole("button", { name: "折叠 run" }).click();
+  await expect(drawer.getByRole("button", { name: "查看 span tool.read" })).toHaveCount(0);
+  await drawer.getByRole("button", { name: "展开 run" }).click();
+  await expect(drawer.getByRole("button", { name: "查看 span tool.read" })).toBeVisible();
+
+  await drawer.getByRole("button", { name: "关闭" }).click();
+  await expect(drawer).toHaveCount(0);
+
+  await failedRow.click();
+  const failedDrawer = page.getByRole("dialog");
+  await expect(failedDrawer).toBeVisible();
+  await expect(failedDrawer.getByText("provider.transport: ECONNREFUSED").first()).toBeVisible();
+  await expect(failedDrawer.locator('[data-status="error"]').first()).toBeVisible();
+});
+
+test("audit event detail opens the related trace and URL query restores the drawer", async ({
+  page,
+}) => {
+  await login(page);
+  await page.goto("/admin/audit");
+
+  await expect(page.getByRole("tab", { name: "事件日志" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByRole("link", { name: "运行追踪" })).toHaveCount(0);
+  await page.getByRole("combobox", { name: "动作筛选" }).click();
+  await page.getByRole("option", { name: "run.completed" }).click();
+  await expect(page.getByRole("button", { name: "查看审计详情：run.completed" })).toBeVisible();
+
+  await page.getByRole("button", { name: "查看审计详情：run.completed" }).first().click();
+  const auditDialog = page.getByRole("dialog");
+  await expect(auditDialog.getByRole("button", { name: "查看对应 Trace" })).toBeVisible();
+  await auditDialog.getByRole("button", { name: "查看对应 Trace" }).click();
+
+  await expect(page).toHaveURL(/tab=traces/);
+  await expect(page).toHaveURL(/run=run-fixture-1/);
+  const drawer = page.getByRole("dialog");
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByText(/内容未保存/).first()).toBeVisible();
+
+  await page.reload();
+  const restoredDrawer = page.getByRole("dialog");
+  await expect(restoredDrawer).toBeVisible();
+  await restoredDrawer.getByRole("button", { name: "全部展开" }).click();
+  await expect(restoredDrawer.getByText("tool.mcp__github__search", { exact: true })).toBeVisible();
+
+  await page.goto("/admin/audit?tab=traces&run=run-does-not-exist");
+  const missingDrawer = page.getByRole("dialog");
+  await expect(missingDrawer.getByText("无法加载运行追踪", { exact: true })).toBeVisible();
+  await expect(missingDrawer.getByText(/运行追踪不存在/).first()).toBeVisible();
+  await expect(missingDrawer.getByText(/不会生成 Trace/)).toBeVisible();
+});
+
+test("audit trace drawer has no horizontal overflow on a mobile viewport", async ({ page }) => {
+  await login(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/admin/audit?tab=traces&run=run-fixture-1");
+  const drawer = page.getByRole("dialog");
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByText(/内容未保存/).first()).toBeVisible();
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth + 1,
+  );
+  expect(overflow).toBe(false);
+  await drawer.getByRole("button", { name: "关闭" }).click();
+  await expect(drawer).toHaveCount(0);
+});

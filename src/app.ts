@@ -18,6 +18,7 @@ import { AuditTrail } from "./observability/audit.js";
 import { HealthService } from "./observability/health.js";
 import { buildLogger } from "./observability/logger.js";
 import { OwnerNotifier } from "./observability/notifier.js";
+import { TraceTrail } from "./observability/trace.js";
 import { NapCatOneBotAdapter, OneBotError } from "./onebot/napcat.js";
 import { isMessageEvent, type OneBotEvent } from "./onebot/protocol.js";
 import { toIncomingMessage } from "./onebot/segments.js";
@@ -67,6 +68,7 @@ export class App {
   readonly quotes: QuoteResolver;
   readonly policy: PolicyEngine;
   readonly audit: AuditTrail;
+  readonly trace: TraceTrail;
   readonly quota: QuotaService;
   readonly sender: MessageSender;
   readonly plugins: PluginHost;
@@ -106,6 +108,11 @@ export class App {
     });
     this.policy = new PolicyEngine(config);
     this.audit = new AuditTrail(this.store, this.logger);
+    this.trace = new TraceTrail({
+      config,
+      store: this.store,
+      logger: this.logger,
+    });
     this.quota = new QuotaService({ config, store: this.store });
     let conversationsRef: ConversationManager | null = null;
     let notifierRef: OwnerNotifier | null = null;
@@ -225,6 +232,7 @@ export class App {
         quota: this.quota,
         audit: this.audit,
         plugins: this.plugins,
+        trace: this.trace,
         onRunFailed: (active, error) => {
           void this.notifier.runFailed(active, error);
         },

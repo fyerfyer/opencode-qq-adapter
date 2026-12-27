@@ -237,4 +237,87 @@ describe("run recovery", () => {
     expect(agent.prompts).toHaveLength(0);
     expect(store.runs.get(runId)?.status).toBe("completed");
   });
+
+  it("closes trace root and open spans as cancelled when recovery interrupts a run", async () => {
+    const { store, agent, onebot, manager } = await setup();
+    const queue = new SqliteRunQueue(store);
+    const runId = await queue.enqueue({
+      chatKey: "private:20000",
+      projectId: "demo",
+      actorQq: 20000,
+      message: makeIncomingMessage({ text: "interrupted trace" }),
+      rawText: "interrupted trace",
+      profile: null,
+    });
+    store.runs.setSession(runId, "ses_missing_trace");
+    store.runs.setStatus(runId, "running");
+
+    await manager.start();
+    await waitFor(
+      () => onebot.texts().some((text) => text.includes("上次任务已中断")),
+      3000,
+      "interrupted notice",
+    );
+    const detail = store.traces.get(runId);
+    expect(detail).not.toBeNull();
+    expect(detail?.summary).toMatchObject({
+      status: "interrupted",
+      stopReason: "bridge_restart_session_missing",
+      error: null,
+    });
+    const root = detail?.spans.find((span) => span.kind === "run");
+    expect(root?.status).toBe("cancelled");
+    expect(root?.endedAt).not.toBeNull();
+    expect(root?.attributes).toMatchObject({
+      stopReason: "bridge_restart_session_missing",
+      contentStored: false,
+    });
+    expect(detail?.spans.every((span) => span.endedAt !== null)).toBe(true);
+    expect(agent.prompts).toHaveLength(0);
+  });
+
+  it("closes orphan trace spans left open on runs that are no longer active at startup", async () => {
+    const { store, manager } = await setup();
+    store.runs.create({
+      id: "run_orphan_terminal",
+      chatKey: "private:20000",
+      projectId: "demo",
+      sessionId: "ses_old",
+      actorQq: 20000,
+      status: "completed",
+      startedAt: 100,
+      finishedAt: 200,
+      stopReason: null,
+      error: null,
+      usageJson: null,
+    });
+    store.traces.createSpan({
+      id: "orphan_root",
+      runId: "run_orphan_terminal",
+      parentId: null,
+      name: "run",
+      kind: "run",
+      status: "running",
+      startedAt: 100,
+      attributes: { contentStored: false },
+      seq: 1,
+    });
+    store.traces.createSpan({
+      id: "orphan_child",
+      runId: "run_orphan_terminal",
+      parentId: "orphan_root",
+      name: "stage.lock",
+      kind: "stage",
+      status: "running",
+      startedAt: 110,
+      attributes: { contentStored: false },
+      seq: 2,
+    });
+
+    await manager.start();
+    const spans = store.traces.listSpans("run_orphan_terminal");
+    expect(spans.every((span) => span.endedAt !== null)).toBe(true);
+    expect(spans.every((span) => span.status === "ok")).toBe(true);
+    expect(spans.every((span) => span.attributes.closedBy === "recovery")).toBe(true);
+  });
 });

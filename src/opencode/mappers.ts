@@ -1,5 +1,5 @@
 import type { AgentPermissionRequest } from "../domain/permission.js";
-import type { AgentMessage, AgentSession } from "../ports/agent.js";
+import type { AgentMessage, AgentSession, AgentToolCall } from "../ports/agent.js";
 import { AgentError } from "./errors.js";
 
 export interface RawEvent {
@@ -136,11 +136,19 @@ export function mapMessage(
       reasoning: number;
       cache: { read: number; write: number };
     };
-    content?: Array<{ type: string; text?: string }>;
+    content?: Array<{
+      type: string;
+      text?: string;
+      id?: string;
+      name?: string;
+      state?: unknown;
+      time?: { created?: number; ran?: number; completed?: number };
+    }>;
   },
   costPricing?: MessageCostPricing[],
 ): AgentMessage {
   let text = message.text ?? "";
+  const toolCalls: AgentToolCall[] = [];
   if (message.type === "assistant") {
     const parts = message.content ?? [];
     if (parts.length > 0) {
@@ -152,6 +160,11 @@ export function mapMessage(
         .filter((part) => part.type === "text" && typeof part.text === "string")
         .map((part) => part.text)
         .join("");
+    }
+    for (const part of parts) {
+      if (part.type !== "tool") continue;
+      const call = mapToolPart(part, message.id, message.time?.created);
+      if (call !== null) toolCalls.push(call);
     }
   }
   const reportedCost = message.cost ?? null;
@@ -179,7 +192,70 @@ export function mapMessage(
           cacheWrite: message.tokens.cache.write,
         }
       : null,
+    ...(toolCalls.length > 0 ? { toolCalls } : {}),
   };
+}
+
+function mapToolPart(
+  part: {
+    id?: string;
+    name?: string;
+    state?: unknown;
+    time?: { created?: number; ran?: number; completed?: number };
+  },
+  messageId: string,
+  messageCreated: number | undefined,
+): AgentToolCall | null {
+  if (typeof part.id !== "string" || part.id.length === 0) return null;
+  if (typeof part.name !== "string" || part.name.length === 0) return null;
+  const state = isRecord(part.state) ? part.state : {};
+  const rawStatus = typeof state.status === "string" ? state.status : "running";
+  const status: AgentToolCall["status"] =
+    rawStatus === "completed" || rawStatus === "error" || rawStatus === "streaming"
+      ? rawStatus
+      : "running";
+  const input = state.input;
+  const content = Array.isArray(state.content) ? state.content : [];
+  const textParts: string[] = [];
+  for (const item of content) {
+    if (!isRecord(item) || item.type !== "text" || typeof item.text !== "string") continue;
+    textParts.push(item.text);
+  }
+  const outputPreview = textParts.join("");
+  const errorPreview = describeToolError(state.error);
+  const metadata = isRecord(state.metadata) ? state.metadata : undefined;
+  const created = finiteNumber(part.time?.created) ?? finiteNumber(messageCreated) ?? 0;
+  const ran = finiteNumber(part.time?.ran);
+  const completed = finiteNumber(part.time?.completed);
+  return {
+    id: part.id,
+    name: part.name,
+    status,
+    ...(input !== undefined ? { input } : {}),
+    ...(outputPreview.length > 0 ? { outputPreview: outputPreview.slice(0, 8000) } : {}),
+    ...(errorPreview !== null ? { errorPreview: errorPreview.slice(0, 500) } : {}),
+    created,
+    ...(ran !== null ? { ran } : {}),
+    ...(completed !== null ? { completed } : {}),
+    ...(metadata !== undefined ? { metadata } : {}),
+    ...(messageId.length > 0 ? { assistantMessageId: messageId } : {}),
+  };
+}
+
+function describeToolError(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (!isRecord(value)) return String(value);
+  const type = typeof value.type === "string" ? value.type : "error";
+  const message = typeof value.message === "string" ? value.message : JSON.stringify(value);
+  return `${type}: ${message}`;
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function computeMessageCost(

@@ -33,6 +33,8 @@ export class RunRecorder {
   }
 
   async completed(active: ActiveRun, usage: RunUsage | null, metadata: RunMetadata): Promise<void> {
+    active.record.status = "completed";
+    active.record.finishedAt = Date.now();
     await this.#finish(active.record.id, "completed", {
       usageJson: usage ? JSON.stringify(usage) : undefined,
     });
@@ -40,11 +42,17 @@ export class RunRecorder {
   }
 
   async interrupted(active: ActiveRun, metadata: RunMetadata, reason = "user"): Promise<void> {
+    active.record.status = "interrupted";
+    active.record.stopReason = reason;
+    active.record.finishedAt = Date.now();
     await this.#finish(active.record.id, "interrupted", { stopReason: reason });
     this.#hooks.onFinished?.(active, "interrupted", active.usage, null, metadata);
   }
 
   async failed(active: ActiveRun, error: string, metadata: RunMetadata): Promise<void> {
+    active.record.status = "failed";
+    active.record.error = error;
+    active.record.finishedAt = Date.now();
     await this.#finish(active.record.id, "failed", { error });
     this.#hooks.onFinished?.(active, "failed", active.usage, error, metadata);
     this.#hooks.onRunFailed?.(active, error);

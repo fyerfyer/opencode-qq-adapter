@@ -1,5 +1,6 @@
 import type { Logger } from "pino";
 import type { AppConfig } from "../config/schema.js";
+import { TraceTrail } from "../observability/trace.js";
 import type { AgentPort, AgentSession } from "../ports/agent.js";
 import type { StorePort } from "../ports/store.js";
 import type { MessageSender } from "../qq/sender.js";
@@ -8,6 +9,7 @@ import { KeyedMutex, KeyedMutexAbortedError } from "./keyed-mutex.js";
 import { ProgressReporter, type ProgressState } from "./progress-reporter.js";
 import { PromptRunner } from "./prompt-runner.js";
 import { ReplyDelivery } from "./reply-delivery.js";
+import type { ReplyFormatOutcome, ResolvedReplyPlan } from "./reply-plan.js";
 import { collectResponse } from "./response.js";
 import type { RunHooks, RunMetadata } from "./run-hooks.js";
 import { type RunQueue, SqliteRunQueue } from "./run-queue.js";
@@ -40,6 +42,7 @@ export class RunExecutor {
   readonly #delivery: ReplyDelivery;
   readonly #recorder: RunRecorder;
   readonly #mutex: KeyedMutex;
+  readonly #trace: TraceTrail;
 
   constructor(
     config: AppConfig,
@@ -48,7 +51,7 @@ export class RunExecutor {
     sender: MessageSender,
     logger: Logger,
     hooks: RunHooks,
-    options: { queue?: RunQueue; directoryMutex?: KeyedMutex } = {},
+    options: { queue?: RunQueue; directoryMutex?: KeyedMutex; trace?: TraceTrail } = {},
   ) {
     this.#config = config;
     this.#store = store;
@@ -57,10 +60,11 @@ export class RunExecutor {
     this.#logger = logger;
     this.#hooks = hooks;
     this.#mutex = options.directoryMutex ?? new KeyedMutex();
+    this.#trace = options.trace ?? new TraceTrail({ config, store, logger });
     this.#sessions = new SessionResolver({ config, store, agent, sender });
     this.#prompts = new PromptRunner({ agent, logger });
     this.#progress = new ProgressReporter({ config, sender, logger });
-    this.#delivery = new ReplyDelivery({ sender, logger });
+    this.#delivery = new ReplyDelivery({ sender, logger, trace: this.#trace });
     this.#recorder = new RunRecorder({
       store,
       queue: options.queue ?? new SqliteRunQueue(store),
@@ -77,66 +81,124 @@ export class RunExecutor {
       }
       const directory = active.profile?.directory ?? project.path;
       active.directory = directory;
-      const { release, lockMs } = await this.#acquireDirectory(directory, active);
-      state.release = release;
-      state.phases.lockMs = lockMs;
+      const lock = await this.#trace.withSpan(
+        record.id,
+        {
+          name: "stage.lock",
+          kind: "stage",
+          finishAttributes: (result) => ({ lockMs: result.lockMs }),
+        },
+        () => this.#acquireDirectory(directory, active),
+      );
+      state.release = lock.release;
+      state.phases.lockMs = lock.lockMs;
       state.phaseStart = Date.now();
 
-      const conversation = this.#sessions.ensureConversation(
-        chatKey,
-        record.projectId,
-        message.userId,
-      );
-      const ensured = await this.#sessions.ensureSession(conversation, directory, message, active);
-      const session = ensured.session;
-      state.sessionAgent = session.agent ?? active.agentName ?? null;
-      state.sessionModel = session.model ?? active.modelRef ?? null;
-      state.storedSessionAgent = session.agent;
-      this.#recorder.setSession(active, session.id);
-      this.#hooks.bindSession(session.id, active);
-      this.#hooks.onSession?.(active, {
-        id: session.id,
-        agent: state.sessionAgent,
-        model: state.sessionModel,
-      });
-      this.#logger.info(
+      const prepared = await this.#trace.withSpan(
+        record.id,
         {
-          runId: record.id,
-          chatKey,
-          projectId: record.projectId,
-          sessionId: session.id,
-          directory,
-          agent: session.agent,
-          model: session.model,
+          name: "stage.session",
+          kind: "stage",
+          finishAttributes: (result) => ({
+            sessionId: result.session.id,
+            ...(state.sessionAgent !== null ? { agent: state.sessionAgent } : {}),
+            ...(state.sessionModel !== null ? { model: state.sessionModel } : {}),
+          }),
         },
-        "Run session ready",
+        async () => {
+          const conversation = this.#sessions.ensureConversation(
+            chatKey,
+            record.projectId,
+            message.userId,
+          );
+          const ensured = await this.#sessions.ensureSession(
+            conversation,
+            directory,
+            message,
+            active,
+          );
+          const session = ensured.session;
+          state.sessionAgent = session.agent ?? active.agentName ?? null;
+          state.sessionModel = session.model ?? active.modelRef ?? null;
+          state.storedSessionAgent = session.agent;
+          this.#recorder.setSession(active, session.id);
+          this.#hooks.bindSession(session.id, active);
+          this.#trace.bindSession(record.id, session.id);
+          this.#hooks.onSession?.(active, {
+            id: session.id,
+            agent: state.sessionAgent,
+            model: state.sessionModel,
+          });
+          this.#logger.info(
+            {
+              runId: record.id,
+              chatKey,
+              projectId: record.projectId,
+              sessionId: session.id,
+              directory,
+              agent: session.agent,
+              model: session.model,
+            },
+            "Run session ready",
+          );
+          return { conversation, session };
+        },
       );
+      const { conversation } = prepared;
+      let session = prepared.session;
       state.phases.sessionMs = Date.now() - state.phaseStart;
       state.phaseStart = Date.now();
       if (active.stopRequested) throw new RunStoppedError();
 
+      const sendPrompt = (sessionId: string) =>
+        this.#trace.withSpan(
+          record.id,
+          {
+            name: "stage.prompt",
+            kind: "stage",
+            attributes: { sessionId },
+            finishAttributes: (receipt) => ({
+              messageId: receipt.messageId,
+              created: receipt.created,
+            }),
+          },
+          () => this.#prompts.send(sessionId, message),
+        );
+
       let receipt: { messageId: string; created: number };
       try {
-        receipt = await this.#prompts.send(session.id, message);
+        receipt = await sendPrompt(session.id);
       } catch (error) {
         if (!isSessionMissing(error)) throw error;
         this.#logger.warn(
           { err: error, sessionId: session.id },
           "Session vanished before prompt; recreating",
         );
-        const recreated = await this.#sessions.createSession(conversation, directory);
-        this.#hooks.unbindSession(session.id);
+        const oldSessionId = session.id;
+        const recreated = await this.#trace.withSpan(
+          record.id,
+          {
+            name: "stage.session.recreate",
+            kind: "stage",
+            attributes: { previousSessionId: oldSessionId },
+            finishAttributes: (result) => ({ sessionId: result.id }),
+          },
+          () => this.#sessions.createSession(conversation, directory),
+        );
+        this.#hooks.unbindSession(oldSessionId);
+        session = recreated;
         state.sessionAgent = recreated.agent ?? active.agentName ?? null;
         state.sessionModel = recreated.model ?? active.modelRef ?? null;
         state.storedSessionAgent = recreated.agent;
         this.#recorder.setSession(active, recreated.id);
         this.#hooks.bindSession(recreated.id, active);
+        this.#trace.bindSession(record.id, recreated.id);
         this.#hooks.onSession?.(active, {
           id: recreated.id,
           agent: state.sessionAgent,
           model: state.sessionModel,
         });
-        receipt = await this.#prompts.send(recreated.id, message);
+        receipt = await sendPrompt(recreated.id);
       }
       this.#recorder.setPromptReceipt(active, receipt);
       state.receipt = receipt;
@@ -145,11 +207,23 @@ export class RunExecutor {
       if (active.stopRequested) throw new RunStoppedError();
 
       const sessionId = active.record.sessionId ?? session.id;
-      await this.#prompts.waitForCompletion(
+      await this.#trace.withSpan(
         record.id,
-        sessionId,
-        active,
-        this.#config.opencode.prompt_timeout_ms,
+        {
+          name: "stage.agent.wait",
+          kind: "stage",
+          attributes: {
+            sessionId,
+            timeoutMs: this.#config.opencode.prompt_timeout_ms,
+          },
+        },
+        () =>
+          this.#prompts.waitForCompletion(
+            record.id,
+            sessionId,
+            active,
+            this.#config.opencode.prompt_timeout_ms,
+          ),
       );
       state.phases.waitMs = Date.now() - state.phaseStart;
       state.phaseStart = Date.now();
@@ -183,11 +257,20 @@ export class RunExecutor {
         throw new Error(`Project '${active.record.projectId}' no longer exists`);
       const directory = active.profile?.directory ?? project.path;
       active.directory = directory;
-      const { release, lockMs } = await this.#acquireDirectory(directory, active);
-      state.release = release;
-      state.phases.lockMs = lockMs;
+      const lock = await this.#trace.withSpan(
+        active.record.id,
+        {
+          name: "stage.lock",
+          kind: "stage",
+          finishAttributes: (result) => ({ lockMs: result.lockMs }),
+        },
+        () => this.#acquireDirectory(directory, active),
+      );
+      state.release = lock.release;
+      state.phases.lockMs = lock.lockMs;
       state.phaseStart = Date.now();
       this.#hooks.bindSession(sessionId, active);
+      this.#trace.bindSession(active.record.id, sessionId);
       this.#hooks.onSession?.(active, {
         id: sessionId,
         agent: active.agentName ?? null,
@@ -207,11 +290,24 @@ export class RunExecutor {
       }
       state.phases.sessionMs = Date.now() - state.phaseStart;
       state.phaseStart = Date.now();
-      await this.#prompts.waitForCompletion(
+      await this.#trace.withSpan(
         active.record.id,
-        sessionId,
-        active,
-        this.#config.opencode.prompt_timeout_ms,
+        {
+          name: "stage.agent.wait",
+          kind: "stage",
+          attributes: {
+            sessionId,
+            timeoutMs: this.#config.opencode.prompt_timeout_ms,
+            recovered: true,
+          },
+        },
+        () =>
+          this.#prompts.waitForCompletion(
+            active.record.id,
+            sessionId,
+            active,
+            this.#config.opencode.prompt_timeout_ms,
+          ),
       );
       state.phases.waitMs = Date.now() - state.phaseStart;
       state.phaseStart = Date.now();
@@ -220,6 +316,7 @@ export class RunExecutor {
 
   /** Record a recovered run as interrupted without replaying its prompt. */
   async markInterrupted(active: ActiveRun, reason: string): Promise<void> {
+    this.#trace.startRun(active);
     await this.#recorder.interrupted(
       active,
       { agent: active.agentName ?? null, model: active.modelRef ?? null },
@@ -238,29 +335,56 @@ export class RunExecutor {
       throw new Error(`Project '${active.record.projectId}' no longer exists`);
     const directory = active.profile?.directory ?? project.path;
     active.directory = directory;
-    const { release, lockMs } = await this.#acquireDirectory(directory, active);
-    state.release = release;
-    state.phases.lockMs = lockMs;
-    state.phaseStart = Date.now();
-    const conversation = this.#sessions.ensureConversation(
-      chatKey,
-      active.record.projectId,
-      active.message.userId,
+    const lock = await this.#trace.withSpan(
+      active.record.id,
+      {
+        name: "stage.lock",
+        kind: "stage",
+        finishAttributes: (result) => ({ lockMs: result.lockMs }),
+      },
+      () => this.#acquireDirectory(directory, active),
     );
+    state.release = lock.release;
+    state.phases.lockMs = lock.lockMs;
+    state.phaseStart = Date.now();
     const sessionId = session.id;
-    this.#recorder.setSession(active, sessionId);
-    if (conversation.sessionId === null) {
-      this.#store.conversations.setSession(chatKey, sessionId, conversation.agent);
-    }
-    this.#hooks.bindSession(sessionId, active);
-    this.#hooks.onSession?.(active, {
-      id: sessionId,
-      agent: session.agent ?? active.agentName ?? null,
-      model: session.model ?? active.modelRef ?? null,
-    });
-    this.#logger.info(
-      { runId: active.record.id, chatKey, sessionId, directory },
-      "Recovered completed OpenCode run",
+    await this.#trace.withSpan(
+      active.record.id,
+      {
+        name: "stage.session",
+        kind: "stage",
+        attributes: { recovered: true },
+        finishAttributes: () => ({
+          sessionId,
+          ...(state.sessionAgent !== null ? { agent: state.sessionAgent } : {}),
+          ...(state.sessionModel !== null ? { model: state.sessionModel } : {}),
+        }),
+      },
+      async () => {
+        const conversation = this.#sessions.ensureConversation(
+          chatKey,
+          active.record.projectId,
+          active.message.userId,
+        );
+        this.#recorder.setSession(active, sessionId);
+        if (conversation.sessionId === null) {
+          this.#store.conversations.setSession(chatKey, sessionId, conversation.agent);
+        }
+        state.sessionAgent = session.agent ?? active.agentName ?? null;
+        state.sessionModel = session.model ?? active.modelRef ?? null;
+        state.storedSessionAgent = session.agent;
+        this.#hooks.bindSession(sessionId, active);
+        this.#trace.bindSession(active.record.id, sessionId);
+        this.#hooks.onSession?.(active, {
+          id: sessionId,
+          agent: state.sessionAgent,
+          model: state.sessionModel,
+        });
+        this.#logger.info(
+          { runId: active.record.id, chatKey, sessionId, directory },
+          "Recovered completed OpenCode run",
+        );
+      },
     );
     state.phases.sessionMs = Date.now() - state.phaseStart;
     state.phaseStart = Date.now();
@@ -275,6 +399,7 @@ export class RunExecutor {
   ): Promise<void> {
     const { record, message } = active;
     const started = Date.now();
+    this.#trace.startRun(active);
     const state: RunState = {
       phases: {
         queueWaitMs: Math.max(0, started - record.startedAt),
@@ -296,6 +421,7 @@ export class RunExecutor {
     const metadata = (): RunMetadata => ({
       agent: state.sessionAgent ?? active.agentName ?? null,
       model: state.sessionModel ?? active.modelRef ?? null,
+      phases: { ...state.phases },
     });
     try {
       await prepare(state);
@@ -305,7 +431,25 @@ export class RunExecutor {
       if (sessionId === null) throw new Error("Run has no OpenCode session");
       const receipt = state.receipt;
       if (receipt === null) throw new Error("Run has no prompt receipt");
-      const result = await collectResponse(this.#agent, sessionId, receipt, active);
+      const result = await this.#trace.withSpan(
+        record.id,
+        {
+          name: "stage.collect",
+          kind: "stage",
+          finishAttributes: (response) => ({
+            textChars: response.text.length,
+            toolCalls: response.toolCalls.length,
+            ...(response.agent !== null ? { agent: response.agent } : {}),
+            ...(response.model !== null ? { model: response.model } : {}),
+          }),
+        },
+        async () => {
+          const response = await collectResponse(this.#agent, sessionId, receipt, active);
+          this.#trace.recordToolReconciliation(record.id, response.toolCalls);
+          if (response.error !== null) throw new Error(response.error);
+          return response;
+        },
+      );
       state.phases.collectMs = Date.now() - state.phaseStart;
       if (result.error !== null) throw new Error(result.error);
       const finalText =
@@ -313,16 +457,62 @@ export class RunExecutor {
           ? result.text
           : "任务已完成，但 OpenCode 没有返回可发送的文本输出。";
       active.replyText = finalText;
-      const plan = await this.#hooks.formatReply?.(active, finalText);
-      if (plan !== null && plan !== undefined) {
+      const formatReply = this.#hooks.formatReply;
+      const formatOutcome =
+        formatReply === undefined
+          ? null
+          : await this.#trace.withSpan(
+              record.id,
+              {
+                name: "plugin.formatReply",
+                kind: "plugin",
+                finishStatus: (value) =>
+                  value.error !== null && value.plan === null ? "error" : "ok",
+                finishAttributes: (value) => {
+                  const replyPlan = value.plan;
+                  return {
+                    ...(value.pluginId !== null
+                      ? { pluginId: value.pluginId, plugins: [value.pluginId] }
+                      : {}),
+                    segments: replyPlan?.segments.length ?? 0,
+                    suppressed: replyPlan?.suppress === true,
+                    imageSegments:
+                      replyPlan?.segments.filter((segment) => segment.kind === "image").length ?? 0,
+                    ...(replyPlan === null ? { fallback: true } : {}),
+                    ...(value.warnings.length > 0 ? { warnings: value.warnings } : {}),
+                    ...(value.error !== null ? { error: value.error.slice(0, 500) } : {}),
+                    replyChars: replyPlan?.replyText?.length ?? 0,
+                  };
+                },
+              },
+              async () => normalizeFormatOutcome(await formatReply(active, finalText)),
+            );
+      const plan = formatOutcome?.plan ?? null;
+      if (plan !== null) {
         await this.#delivery.sendPlan(message, active, plan);
       } else {
-        await this.#sender.reply(message.chat, message.id, finalText);
+        await this.#trace.withSpan(
+          record.id,
+          {
+            name: "delivery.text",
+            kind: "delivery",
+            attributes: {
+              fallback: true,
+              segmentIndex: 0,
+              kind: "text",
+              chars: finalText.length,
+              textPreview: finalText,
+            },
+            finishAttributes: (sent) => ({ messageId: sent.messageId }),
+          },
+          () => this.#sender.reply(message.chat, message.id, finalText),
+        );
       }
       const usage = result.usage ?? active.usage;
-      const finalMetadata = {
+      const finalMetadata: RunMetadata = {
         agent: result.agent ?? metadata().agent,
         model: result.model ?? metadata().model,
+        phases: { ...state.phases },
       };
       await this.#recorder.completed(active, usage, finalMetadata);
       const stored = this.#store.conversations.get(chatKey);
@@ -424,6 +614,20 @@ interface RunState {
   sessionAgent: string | null;
   sessionModel: string | null;
   storedSessionAgent: string | null;
+}
+
+function normalizeFormatOutcome(
+  value: ResolvedReplyPlan | ReplyFormatOutcome | null,
+): ReplyFormatOutcome {
+  if (value !== null && typeof value === "object" && "plan" in value) {
+    return value;
+  }
+  return {
+    plan: value,
+    pluginId: null,
+    warnings: value?.warnings ?? [],
+    error: null,
+  };
 }
 
 export type { ProgressState, RunUsage };
