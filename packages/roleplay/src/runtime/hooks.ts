@@ -6,8 +6,61 @@ import type { RoleplayOptions } from "../options.js";
 import { buildContextBlock, ROLEPLAY_MODE_INSTRUCTIONS } from "../prompt.js";
 import { promptQueryText, transcriptUserText } from "../prompt-query.js";
 import { deliveryOptions, type RoleplayRuntime } from "../runtime.js";
-import { captionHint, chooseSticker, extractEmotionTag, listEmotions } from "../stickers.js";
+import {
+  captionHint,
+  chooseSticker,
+  extractEmotionTag,
+  listEmotions,
+  type StickerCatalog,
+} from "../stickers.js";
 import { selectWorldbook } from "../worldbook.js";
+
+interface StickerFailureFields {
+  endpoint: string | null;
+  model: string | null;
+  code: string | null;
+  status: number | null;
+  requestId: string | null;
+}
+
+function stickerFailureFields(error: unknown): StickerFailureFields {
+  if (error instanceof JudgeError) {
+    return {
+      endpoint: error.endpoint,
+      model: error.model,
+      code: error.code,
+      status: error.status,
+      requestId: error.requestId,
+    };
+  }
+  if (error !== null && typeof error === "object") {
+    const record = error as Record<string, unknown>;
+    const looksLikeJudgeError =
+      record.name === "JudgeError" ||
+      (typeof record.code === "string" &&
+        ("endpoint" in record || "requestId" in record || "status" in record));
+    if (looksLikeJudgeError) {
+      return {
+        endpoint: typeof record.endpoint === "string" ? record.endpoint : null,
+        model: typeof record.model === "string" ? record.model : null,
+        code: typeof record.code === "string" ? record.code : null,
+        status: typeof record.status === "number" ? record.status : null,
+        requestId: typeof record.requestId === "string" ? record.requestId : null,
+      };
+    }
+  }
+  return { endpoint: null, model: null, code: null, status: null, requestId: null };
+}
+
+function describeStickerFailure(error: unknown): string {
+  const fields = stickerFailureFields(error);
+  if (fields.code !== null) {
+    const status = fields.status === null ? "" : `, status ${fields.status}`;
+    return `sticker judge failed (${fields.code}${status})`.slice(0, 200);
+  }
+  // Arbitrary Error messages may embed request details; keep the public warning generic.
+  return "sticker selection failed";
+}
 
 export function registerRoleplayHooks(
   context: PluginContext<RoleplayOptions>,
@@ -141,100 +194,142 @@ export function registerRoleplayHooks(
         );
       }
       const tag = extractEmotionTag(guarded.text);
+      const warnings: string[] = [];
       let sticker: { path: string; delayMs: number } | null = null;
       const stickerKey = `${reply.message.chat.chatKey}:${active.persona.id}`;
       const now = Date.now();
       const cooldownActive =
         options.stickerCooldownMs > 0 &&
         now - (runtime.lastStickerAt.get(stickerKey) ?? 0) < options.stickerCooldownMs;
-      if (options.stickerEnabled && options.stickerJudge !== "off" && !cooldownActive) {
+      const stickerEligible =
+        options.stickerEnabled && options.stickerJudge !== "off" && !cooldownActive;
+      let catalog: StickerCatalog | null = null;
+      if (stickerEligible) {
         try {
-          const catalog = await runtime.stickerCatalogFor(active.persona);
-          const emotions = listEmotions(catalog);
-          if (emotions.length > 0) {
-            const tagEmotion =
-              tag.emotion !== null && emotions.includes(tag.emotion) ? tag.emotion : null;
-            let emotion: string | null =
-              options.stickerJudge === "tag" || options.stickerJudge === "hybrid"
-                ? tagEmotion
-                : null;
+          catalog = await runtime.stickerCatalogFor(active.persona);
+        } catch (error) {
+          context.logger.error(
+            {
+              err: error,
+              pluginId: context.manifest.id,
+              personaId: active.persona.id,
+              chatKey: reply.message.chat.chatKey,
+              judgeMode: options.stickerJudge,
+              trace: error instanceof Error ? (error.stack ?? null) : null,
+            },
+            "Roleplay sticker catalog unavailable; delivering formatted reply without sticker",
+          );
+          warnings.push("sticker catalog unavailable");
+        }
+      }
+      const emotions = catalog === null ? [] : listEmotions(catalog);
+      const tagEmotion =
+        tag.emotion !== null && emotions.includes(tag.emotion) ? tag.emotion : null;
+      if (stickerEligible && catalog !== null && emotions.length > 0) {
+        const activeCatalog = catalog;
+        try {
+          let emotion: string | null =
+            options.stickerJudge === "tag" || options.stickerJudge === "hybrid" ? tagEmotion : null;
+          if (
+            emotion === null &&
+            runtime.emotionJudge !== null &&
+            (options.stickerJudge === "jev" || options.stickerJudge === "hybrid")
+          ) {
+            const emotionHints: Record<string, string> = {};
+            for (const name of emotions) {
+              const hint = captionHint(activeCatalog, name);
+              if (hint !== null) emotionHints[name] = hint;
+            }
+            const decision = await runtime.emotionJudge.judge({
+              userText: reply.message.text,
+              replyText: tag.text,
+              emotions,
+              personaName: active.persona.name,
+              hintEmotion: tagEmotion,
+              emotionHints,
+            });
+            context.logger.debug(
+              {
+                personaId: active.persona.id,
+                choice: decision.emotion,
+                confidence: decision.confidence,
+                stickerOk: decision.stickerOk,
+                probabilities: decision.probabilities,
+                costUsd: decision.usage?.cost ?? null,
+              },
+              "Jev sticker decision",
+            );
             if (
-              emotion === null &&
-              runtime.emotionJudge !== null &&
-              (options.stickerJudge === "jev" || options.stickerJudge === "hybrid")
+              decision.emotion !== null &&
+              decision.confidence >= options.jevMinConfidence &&
+              decision.stickerOk >= options.jevMinStickerOk
             ) {
-              const emotionHints: Record<string, string> = {};
-              for (const name of emotions) {
-                const hint = captionHint(catalog, name);
-                if (hint !== null) emotionHints[name] = hint;
-              }
-              const decision = await runtime.emotionJudge.judge({
-                userText: reply.message.text,
-                replyText: tag.text,
-                emotions,
-                personaName: active.persona.name,
-                hintEmotion: tagEmotion,
-                emotionHints,
-              });
-              context.logger.debug(
-                {
-                  personaId: active.persona.id,
-                  choice: decision.emotion,
-                  confidence: decision.confidence,
-                  stickerOk: decision.stickerOk,
-                  probabilities: decision.probabilities,
-                  costUsd: decision.usage?.cost ?? null,
-                },
-                "Jev sticker decision",
+              emotion = decision.emotion;
+            }
+          }
+          if (emotion === null && options.stickerJudge === "jev" && runtime.emotionJudge === null) {
+            emotion = tagEmotion;
+          }
+          if (emotion !== null) {
+            const path = chooseSticker(activeCatalog, emotion, stickerKey, runtime.lastStickers);
+            if (path !== null) {
+              sticker = { path, delayMs: options.stickerDelayMs };
+              runtime.lastStickerAt.set(stickerKey, now);
+            }
+          }
+        } catch (error) {
+          const judge = stickerFailureFields(error);
+          context.logger.error(
+            {
+              err: error,
+              pluginId: context.manifest.id,
+              personaId: active.persona.id,
+              chatKey: reply.message.chat.chatKey,
+              judgeMode: options.stickerJudge,
+              endpoint: judge.endpoint ?? options.jevUrl,
+              model: judge.model ?? options.jevModel,
+              code: judge.code,
+              status: judge.status,
+              requestId: judge.requestId,
+              trace: error instanceof Error ? (error.stack ?? null) : null,
+            },
+            "Roleplay sticker selection failed; delivering formatted reply without judge",
+          );
+          warnings.push(describeStickerFailure(error));
+          if (tagEmotion !== null) {
+            try {
+              const path = chooseSticker(
+                activeCatalog,
+                tagEmotion,
+                stickerKey,
+                runtime.lastStickers,
               );
-              if (
-                decision.emotion !== null &&
-                decision.confidence >= options.jevMinConfidence &&
-                decision.stickerOk >= options.jevMinStickerOk
-              ) {
-                emotion = decision.emotion;
-              }
-            }
-            if (
-              emotion === null &&
-              options.stickerJudge === "jev" &&
-              runtime.emotionJudge === null
-            ) {
-              emotion = tagEmotion;
-            }
-            if (emotion !== null) {
-              const path = chooseSticker(catalog, emotion, stickerKey, runtime.lastStickers);
               if (path !== null) {
                 sticker = { path, delayMs: options.stickerDelayMs };
                 runtime.lastStickerAt.set(stickerKey, now);
               }
+            } catch (fallbackError) {
+              context.logger.error(
+                {
+                  err: fallbackError,
+                  pluginId: context.manifest.id,
+                  personaId: active.persona.id,
+                  chatKey: reply.message.chat.chatKey,
+                  emotion: tagEmotion,
+                  trace: fallbackError instanceof Error ? (fallbackError.stack ?? null) : null,
+                },
+                "Roleplay fallback sticker selection failed; delivering formatted reply without sticker",
+              );
             }
           }
-        } catch (error) {
-          const judgeError = error instanceof JudgeError ? error : null;
-          context.logger.error(
-            {
-              err: error,
-              personaId: active.persona.id,
-              chatKey: reply.message.chat.chatKey,
-              judgeMode: options.stickerJudge,
-              endpoint: judgeError?.endpoint ?? options.jevUrl,
-              model: judgeError?.model ?? options.jevModel,
-              code: judgeError?.code ?? null,
-              status: judgeError?.status ?? null,
-              requestId: judgeError?.requestId ?? null,
-              trace: error instanceof Error ? (error.stack ?? null) : null,
-            },
-            "Roleplay sticker selection failed",
-          );
-          throw error;
         }
       }
       const segments = planReplyWithSticker(tag.text, deliveryOptions(options), sticker);
       const replyText = tag.text.length > 0 ? tag.text : null;
+      const warningField = warnings.length > 0 ? { warnings } : {};
       return segments.length > 0
-        ? { segments, replyText }
-        : { segments: [], suppress: true, replyText };
+        ? { segments, replyText, ...warningField }
+        : { segments: [], suppress: true, replyText, ...warningField };
     },
 
     async afterRun(run: PluginRunContext) {

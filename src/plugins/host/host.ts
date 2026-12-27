@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import type { Logger } from "pino";
 import type { AppConfig } from "../../config/schema.js";
-import type { ResolvedReplyPlan } from "../../conversation/reply-plan.js";
+import type { ReplyFormatOutcome, ResolvedReplyPlan } from "../../conversation/reply-plan.js";
 import type { ActiveRun, RunUsage } from "../../conversation/types.js";
 import type { RunStatus } from "../../domain/conversation.js";
 import type { IncomingMessage } from "../../domain/message.js";
@@ -212,6 +212,10 @@ export class PluginHost {
 
   async formatReply(active: ActiveRun, text: string): Promise<ResolvedReplyPlan | null> {
     return this.#hooks.formatReply(active, text);
+  }
+
+  async formatReplyDetailed(active: ActiveRun, text: string): Promise<ReplyFormatOutcome> {
+    return this.#hooks.formatReplyDetailed(active, text);
   }
 
   async afterRun(

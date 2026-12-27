@@ -1,7 +1,9 @@
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import pino from "pino";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ActiveRun } from "../../src/conversation/types.js";
 import type { RunRecord } from "../../src/domain/conversation.js";
@@ -24,6 +26,7 @@ afterEach(async () => {
 
 async function makeHost(
   plugins: Record<string, { enabled?: boolean; path: string; options?: Record<string, unknown> }>,
+  options: { logLines?: string[] } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "qq-plugin-host-"));
   const config = makeTestConfig({ projectPath: root });
@@ -40,7 +43,19 @@ async function makeHost(
   );
   const store = new SqliteStore(":memory:");
   const onebot = new FakeOneBot();
-  const logger = buildLogger(config, { env: { NODE_ENV: "test", LOG_LEVEL: "silent" } });
+  const logLines = options.logLines;
+  const logger =
+    logLines === undefined
+      ? buildLogger(config, { env: { NODE_ENV: "test", LOG_LEVEL: "silent" } })
+      : pino(
+          { level: "warn" },
+          new Writable({
+            write(chunk, _encoding, callback) {
+              logLines.push(String(chunk));
+              callback();
+            },
+          }),
+        );
   const sender = new MessageSender(onebot, config.qq, logger);
   const audit = new AuditTrail(store, logger);
   const host = new PluginHost({
@@ -343,6 +358,13 @@ describe("PluginHost", () => {
     const { host, store } = await makeHost({
       "failing-hook-fixture": { path: fixture("failing-hook") },
     });
+    const detailed = await host.formatReplyDetailed(activeRun(), "final text");
+    expect(detailed).toEqual({
+      plan: null,
+      pluginId: "failing-hook-fixture",
+      warnings: [],
+      error: "fixture formatReply failure",
+    });
     const plan = await host.formatReply(activeRun(), "final text");
     expect(plan).toBeNull();
     const audit = store.audit
@@ -356,6 +378,128 @@ describe("PluginHost", () => {
       error: "fixture formatReply failure",
     });
     expect(String(audit?.detail.trace)).toContain("fixture formatReply failure");
+  });
+
+  it("logs and audits degraded formatReply plans while delivering them", async () => {
+    const logLines: string[] = [];
+    const { host, store } = await makeHost(
+      {
+        "reply-warnings-fixture": {
+          path: fixture("reply-warnings"),
+          options: { warnings: ["sticker judge failed (network)"] },
+        },
+      },
+      { logLines },
+    );
+    const detailed = await host.formatReplyDetailed(activeRun(), "final text");
+    expect(detailed).toEqual({
+      plan: {
+        segments: [{ kind: "text", text: "degraded" }],
+        warnings: ["sticker judge failed (network)"],
+      },
+      pluginId: "reply-warnings-fixture",
+      warnings: ["sticker judge failed (network)"],
+      error: null,
+    });
+    const plan = await host.formatReply(activeRun(), "final text");
+    expect(plan).toEqual({
+      segments: [{ kind: "text", text: "degraded" }],
+      warnings: ["sticker judge failed (network)"],
+    });
+    const audit = store.audit
+      .listRecent(20)
+      .find((record) => record.action === "plugin.hook_degraded");
+    expect(audit?.detail).toMatchObject({
+      pluginId: "reply-warnings-fixture",
+      hook: "formatReply",
+      runId: "run_reply_plan",
+      warnings: ["sticker judge failed (network)"],
+    });
+    expect(
+      store.audit.listRecent(20).some((record) => record.action === "plugin.hook_failed"),
+    ).toBe(false);
+    const logs = logLines.join("");
+    expect(logs).toContain("Plugin formatReply hook degraded; continuing with formatted reply");
+    expect(logs).toContain("reply-warnings-fixture");
+    expect(logs).toContain("run_reply_plan");
+    expect(logs).toContain("sticker judge failed (network)");
+  });
+
+  it("bounds and filters reply plan warnings without breaking the plan", async () => {
+    const longWarning = `${"x".repeat(600)}TAIL_SECRET`;
+    const logLines: string[] = [];
+    const { host, store } = await makeHost(
+      {
+        "reply-warnings-fixture": {
+          path: fixture("reply-warnings"),
+          options: {
+            warnings: [
+              "  ",
+              42,
+              `  ${longWarning}  `,
+              "second",
+              "third",
+              "fourth",
+              "fifth",
+              "sixth-SECRET",
+            ],
+          },
+        },
+      },
+      { logLines },
+    );
+    const plan = await host.formatReply(activeRun(), "final text");
+    expect(plan?.warnings).toEqual(["x".repeat(500), "second", "third", "fourth", "fifth"]);
+    const auditText = JSON.stringify(
+      store.audit.listRecent(20).find((record) => record.action === "plugin.hook_degraded"),
+    );
+    expect(auditText).not.toContain("TAIL_SECRET");
+    expect(auditText).not.toContain("sixth-SECRET");
+    const logs = logLines.join("");
+    expect(logs).toContain("x".repeat(500));
+    expect(logs).not.toContain("TAIL_SECRET");
+    expect(logs).not.toContain("sixth-SECRET");
+  });
+
+  it("accepts non-array or malformed warnings without invalidating the plan", async () => {
+    for (const warnings of ["not-an-array", [null, 123, "   "], { message: "x" }]) {
+      const { host, store } = await makeHost({
+        "reply-warnings-fixture": {
+          path: fixture("reply-warnings"),
+          options: { warnings },
+        },
+      });
+      const plan = await host.formatReply(activeRun(), "final text");
+      expect(plan?.segments).toEqual([{ kind: "text", text: "degraded" }]);
+      expect(plan?.warnings).toBeUndefined();
+      expect(
+        store.audit.listRecent(20).some((record) => record.action === "plugin.hook_degraded"),
+      ).toBe(false);
+    }
+  });
+
+  it("records degraded warnings for suppressed reply plans", async () => {
+    const { host, store } = await makeHost({
+      "reply-warnings-fixture": {
+        path: fixture("reply-warnings"),
+        options: { mode: "suppress", warnings: ["sticker catalog unavailable"] },
+      },
+    });
+    const plan = await host.formatReply(activeRun(), "final text");
+    expect(plan).toEqual({
+      segments: [],
+      suppress: true,
+      warnings: ["sticker catalog unavailable"],
+    });
+    const audit = store.audit
+      .listRecent(20)
+      .find((record) => record.action === "plugin.hook_degraded");
+    expect(audit?.detail).toMatchObject({
+      pluginId: "reply-warnings-fixture",
+      hook: "formatReply",
+      runId: "run_reply_plan",
+      warnings: ["sticker catalog unavailable"],
+    });
   });
 
   it("resolves ordered text and image reply segments", async () => {

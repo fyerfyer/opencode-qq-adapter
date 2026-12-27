@@ -7,6 +7,22 @@ import { readPluginImage } from "../messages.js";
 import { isRecord, normalizeReplyText } from "./convert.js";
 import type { PluginInstance } from "./types.js";
 
+const MAX_WARNINGS = 5;
+const MAX_WARNING_CHARS = 500;
+
+function normalizeWarnings(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const warnings: string[] = [];
+  for (const item of value) {
+    if (warnings.length >= MAX_WARNINGS) break;
+    if (typeof item !== "string") continue;
+    const warning = item.trim();
+    if (warning.length === 0) continue;
+    warnings.push(warning.slice(0, MAX_WARNING_CHARS));
+  }
+  return warnings;
+}
+
 export interface NormalizeReplyPlanInput {
   instance: PluginInstance;
   active: ActiveRun;
@@ -23,11 +39,14 @@ export async function normalizeReplyPlan(
   const { instance, active, value, config, logger, audit, now } = input;
   if (!isRecord(value)) return null;
   const replyText = normalizeReplyText(value.replyText);
+  const warnings = normalizeWarnings(value.warnings);
+  const warningField = warnings.length > 0 ? { warnings } : {};
   if (value.suppress === true) {
     return {
       segments: [],
       suppress: true,
       ...(replyText !== undefined ? { replyText } : {}),
+      ...warningField,
     };
   }
   if (!Array.isArray(value.segments)) return null;
@@ -112,10 +131,12 @@ export async function normalizeReplyPlan(
       segments: [],
       suppress: true,
       ...(replyText !== undefined ? { replyText } : {}),
+      ...warningField,
     };
   }
   return {
     segments: resolved,
     ...(replyText !== undefined ? { replyText } : {}),
+    ...warningField,
   };
 }

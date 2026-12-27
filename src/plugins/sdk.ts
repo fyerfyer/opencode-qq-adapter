@@ -320,6 +320,8 @@ export interface PluginReplyPlan {
    * visible to the user (image-only or suppressed replies).
    */
   replyText?: string | null;
+  /** Non-fatal degradation notes (e.g. sticker judge failed but text formatting succeeded). */
+  warnings?: string[];
 }
 
 export interface PluginConfigReloadContext {

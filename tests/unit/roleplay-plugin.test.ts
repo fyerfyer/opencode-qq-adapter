@@ -4,13 +4,19 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import roleplay from "../../packages/roleplay/src/index.js";
+import { parseRoleplayOptions } from "../../packages/roleplay/src/options.js";
 import { getPersona, importCard } from "../../packages/roleplay/src/persona.js";
 import { ROLEPLAY_MODE_INSTRUCTIONS } from "../../packages/roleplay/src/prompt.js";
+import { registerRoleplayHooks } from "../../packages/roleplay/src/runtime/hooks.js";
 import type {
   PluginAgent,
   PluginAgentCompletion,
   PluginAgentResult,
+  PluginHooksDefinition,
+  PluginLogger,
   PluginMessage,
+  PluginReplyContext,
+  PluginReplyPlan,
   PluginRunContext,
 } from "../../src/plugins/sdk.js";
 import { createPluginHarness, type PluginHarness } from "../../src/plugins/testing.js";
@@ -56,7 +62,11 @@ function fakeMemoryAgent() {
   return { agent, calls };
 }
 
-async function setup(extraOptions: Record<string, unknown> = {}, agent?: PluginAgent) {
+async function setup(
+  extraOptions: Record<string, unknown> = {},
+  agent?: PluginAgent,
+  logger?: PluginLogger,
+) {
   const dataDir = await mkdtemp(join(tmpdir(), "qq-rp-plugin-"));
   const personasDir = join(dataDir, "personas");
   await importCard({ sourcePath: fixture, personasDir, id: "blue-fat-fish" });
@@ -72,9 +82,20 @@ async function setup(extraOptions: Record<string, unknown> = {}, agent?: PluginA
       ...extraOptions,
     },
     ...(agent !== undefined ? { agent } : {}),
+    ...(logger !== undefined ? { logger } : {}),
   });
   disposers.push(async () => harness.dispose());
   return { harness, dataDir, personasDir };
+}
+
+function replyContext(text: string): PluginReplyContext {
+  return {
+    message: message("你好"),
+    projectId: "roleplay",
+    conversation: null,
+    profile: null,
+    text,
+  };
 }
 
 function message(text: string, quote?: PluginMessage["quote"]): PluginMessage {
@@ -364,12 +385,13 @@ describe("roleplay plugin", () => {
     expect(plan?.segments.at(-1)).toMatchObject({
       image: { path: "stickers/blue-fat-fish/sad/1.gif" },
     });
+    expect(plan?.warnings).toBeUndefined();
     expect(fetch).toHaveBeenCalledOnce();
     expect(fetch.mock.calls[0]?.[0]).toBe("https://jev.test/v1/evaluate");
     delete process.env.JEV_TEST_KEY;
   });
 
-  it("does not send a sticker when Jev confidence is low and throws when Jev fails", async () => {
+  it("does not send a sticker when Jev confidence is low and degrades to text when Jev fails", async () => {
     const lowConfidence = vi.fn(
       async () =>
         new Response(
@@ -400,6 +422,7 @@ describe("roleplay plugin", () => {
       text: "别理那个老板。",
     });
     expect(lowPlan?.segments.every((segment) => "text" in segment)).toBe(true);
+    expect(lowPlan?.warnings).toBeUndefined();
 
     vi.stubGlobal(
       "fetch",
@@ -415,20 +438,304 @@ describe("roleplay plugin", () => {
     await failed.harness.runCommand("persona", { args: ["use", "blue-fat-fish"] });
     await mkdir(join(failed.dataDir, "stickers", "blue-fat-fish", "sad"), { recursive: true });
     await writeFile(join(failed.dataDir, "stickers", "blue-fat-fish", "sad", "1.gif"), "GIF89a");
-    await expect(
-      failed.harness.formatReply({
-        message: message("我今天被老板骂了"),
-        projectId: "roleplay",
-        conversation: null,
-        profile: null,
-        text: "别理那个老板。",
-      }),
-    ).rejects.toMatchObject({
-      name: "JudgeError",
-      code: "network",
-      endpoint: "https://api.typesafe.ai/v1/systemone",
+    const failedPlan = await failed.harness.formatReply({
+      message: message("我今天被老板骂了"),
+      projectId: "roleplay",
+      conversation: null,
+      profile: null,
+      text: "第一句。第二句。[emotion:happy]",
     });
+    expect(failedPlan?.segments.every((segment) => "text" in segment)).toBe(true);
+    expect(failedPlan?.segments.length).toBeGreaterThanOrEqual(2);
+    expect(failedPlan?.segments.some((segment) => "image" in segment)).toBe(false);
+    expect(failedPlan?.warnings).toEqual(["sticker judge failed (network)"]);
+    expect(JSON.stringify(failedPlan)).not.toContain("[emotion:");
     delete process.env.JEV_TEST_KEY;
+  });
+
+  it("degrades to a tagged sticker when Jev fails and the model tag has a local asset", async () => {
+    const logEntries: Array<{ detail: unknown; message?: string }> = [];
+    const logger: PluginLogger = {
+      debug() {},
+      info() {},
+      warn() {},
+      error(detail, message) {
+        logEntries.push({ detail, ...(message !== undefined ? { message } : {}) });
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("connect ETIMEDOUT");
+      }),
+    );
+    process.env.JEV_TEST_KEY = "super-secret-key";
+    const { harness, dataDir } = await setup(
+      {
+        sticker_judge: "jev",
+        jev_url: "https://jev.test/v1/evaluate",
+        jev_model: "jev-test",
+        jev_api_key_env: "JEV_TEST_KEY",
+        jev_min_confidence: 0.55,
+        jev_min_sticker_ok: 0.7,
+      },
+      undefined,
+      logger,
+    );
+    await harness.runCommand("persona", { args: ["use", "blue-fat-fish"] });
+    await mkdir(join(dataDir, "stickers", "blue-fat-fish", "sad"), { recursive: true });
+    await writeFile(join(dataDir, "stickers", "blue-fat-fish", "sad", "1.gif"), "GIF89a");
+
+    const plan = await harness.formatReply(replyContext("第一句。第二句。[emotion:sad]"));
+    expect(plan?.segments.map((segment) => ("image" in segment ? "image" : "text"))).toEqual([
+      "text",
+      "text",
+      "image",
+    ]);
+    expect(plan?.segments[0]).toMatchObject({ text: "第一句。" });
+    expect(plan?.segments[1]).toMatchObject({ text: "第二句。" });
+    expect(plan?.segments.at(-1)).toMatchObject({
+      image: { path: "stickers/blue-fat-fish/sad/1.gif" },
+      delayMs: 600,
+    });
+    expect(JSON.stringify(plan)).not.toContain("[emotion:");
+    expect(plan?.warnings).toEqual(["sticker judge failed (network)"]);
+    expect(plan?.warnings?.[0]?.length).toBeLessThanOrEqual(200);
+    expect(JSON.stringify(plan?.warnings)).not.toContain("super-secret-key");
+    expect(plan?.warnings?.[0]).not.toContain("\n");
+    expect(plan?.warnings?.[0]).not.toContain(" at ");
+
+    const failureLog = logEntries.find(
+      (entry) =>
+        entry.message ===
+        "Roleplay sticker selection failed; delivering formatted reply without judge",
+    );
+    expect(failureLog?.detail).toMatchObject({
+      personaId: "blue-fat-fish",
+      chatKey: "private:10001",
+      judgeMode: "jev",
+      endpoint: "https://jev.test/v1/evaluate",
+      model: "jev-test",
+      code: "network",
+      status: null,
+      requestId: null,
+    });
+    const detail = failureLog?.detail as Record<string, unknown>;
+    expect(detail.trace).toContain("JudgeError");
+    expect(
+      JSON.stringify(detail, (_key, value: unknown) =>
+        value instanceof Error ? value.message : value,
+      ),
+    ).not.toContain("super-secret-key");
+    delete process.env.JEV_TEST_KEY;
+  });
+
+  it("degrades to an image-only reply when Jev fails and the only tag has a local asset", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("network down");
+      }),
+    );
+    process.env.JEV_TEST_KEY = "test-key";
+    const { harness, dataDir } = await setup({
+      sticker_judge: "jev",
+      jev_api_key_env: "JEV_TEST_KEY",
+    });
+    await harness.runCommand("persona", { args: ["use", "blue-fat-fish"] });
+    await mkdir(join(dataDir, "stickers", "blue-fat-fish", "happy"), { recursive: true });
+    await writeFile(join(dataDir, "stickers", "blue-fat-fish", "happy", "1.gif"), "GIF89a");
+
+    const plan = await harness.formatReply(replyContext("[emotion:happy]"));
+    expect(plan?.suppress).not.toBe(true);
+    expect(plan?.segments).toHaveLength(1);
+    expect(plan?.segments[0]).toMatchObject({
+      image: { path: "stickers/blue-fat-fish/happy/1.gif" },
+    });
+    expect(plan?.replyText).toBeNull();
+    expect(plan?.warnings).toEqual(["sticker judge failed (network)"]);
+    expect(JSON.stringify(plan)).not.toContain("[emotion:");
+    delete process.env.JEV_TEST_KEY;
+  });
+
+  it("degrades when Jev returns an invalid response", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response("not-json", {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+    );
+    process.env.JEV_TEST_KEY = "test-key";
+    const { harness, dataDir } = await setup({
+      sticker_judge: "jev",
+      jev_api_key_env: "JEV_TEST_KEY",
+    });
+    await harness.runCommand("persona", { args: ["use", "blue-fat-fish"] });
+    await mkdir(join(dataDir, "stickers", "blue-fat-fish", "happy"), { recursive: true });
+    await writeFile(join(dataDir, "stickers", "blue-fat-fish", "happy", "1.gif"), "GIF89a");
+
+    const plan = await harness.formatReply(replyContext("第一句。第二句。[emotion:happy]"));
+    expect(plan?.segments.map((segment) => ("image" in segment ? "image" : "text"))).toEqual([
+      "text",
+      "text",
+      "image",
+    ]);
+    expect(plan?.warnings).toEqual(["sticker judge failed (invalid_response)"]);
+    expect(JSON.stringify(plan)).not.toContain("[emotion:");
+    delete process.env.JEV_TEST_KEY;
+  });
+
+  it("keeps non-Judge errors bounded and generic without leaking messages", async () => {
+    const hooks: PluginHooksDefinition[] = [];
+    const context = {
+      manifest: { id: "roleplay", name: "Roleplay", version: "0.0.0", apiVersion: 3 },
+      logger: { debug() {}, info() {}, warn() {}, error() {} },
+      hooks: {
+        register(definition: PluginHooksDefinition) {
+          hooks.push(definition);
+          return () => {};
+        },
+      },
+    } as unknown as Parameters<typeof registerRoleplayHooks>[0];
+    const runtime = {
+      options: parseRoleplayOptions({
+        sticker_judge: "jev",
+        jev_api_key_env: "TEST_KEY",
+      }),
+      emotionJudge: {
+        judge: async () => {
+          throw new Error(`upstream SECRET_TOKEN ${"x".repeat(300)}`);
+        },
+      },
+      lastStickerAt: new Map(),
+      lastStickers: new Map(),
+      activePersona: async () => ({
+        binding: {
+          chatKey: "private:10001",
+          namespace: "blue-fat-fish",
+          previousProjectId: "demo",
+          enabled: true,
+          updatedAt: 0,
+        },
+        persona: { id: "blue-fat-fish", name: "蓝鱼", dir: "/tmp/persona" },
+      }),
+      stickerCatalogFor: async () => ({
+        emotions: new Map([["sad", ["stickers/blue-fat-fish/sad/1.gif"]]]),
+        captions: new Map(),
+      }),
+    } as unknown as Parameters<typeof registerRoleplayHooks>[1];
+    registerRoleplayHooks(context, runtime);
+    const plan = (await hooks[0]?.formatReply?.(replyContext("第一句。第二句。"))) as
+      | PluginReplyPlan
+      | undefined;
+    expect(plan?.segments.every((segment) => "text" in segment)).toBe(true);
+    expect(plan?.warnings).toEqual(["sticker selection failed"]);
+    expect(plan?.warnings?.[0]?.length).toBeLessThanOrEqual(200);
+    expect(JSON.stringify(plan)).not.toContain("SECRET_TOKEN");
+  });
+
+  it("degrades when the Jev request times out", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init.signal?.addEventListener(
+              "abort",
+              () => reject(new DOMException("aborted", "AbortError")),
+              { once: true },
+            );
+          }),
+      ),
+    );
+    process.env.JEV_TEST_KEY = "test-key";
+    const { harness, dataDir } = await setup({
+      sticker_judge: "jev",
+      jev_api_key_env: "JEV_TEST_KEY",
+      jev_timeout_ms: 300,
+    });
+    await harness.runCommand("persona", { args: ["use", "blue-fat-fish"] });
+    await mkdir(join(dataDir, "stickers", "blue-fat-fish", "sad"), { recursive: true });
+    await writeFile(join(dataDir, "stickers", "blue-fat-fish", "sad", "1.gif"), "GIF89a");
+    const startedAt = Date.now();
+    const plan = await harness.formatReply(replyContext("第一句。第二句。"));
+    const elapsed = Date.now() - startedAt;
+    expect(elapsed).toBeLessThan(3000);
+    expect(plan?.segments.every((segment) => "text" in segment)).toBe(true);
+    expect(plan?.warnings).toEqual(["sticker judge failed (timeout)"]);
+    delete process.env.JEV_TEST_KEY;
+  });
+
+  it("keeps formatting text when the sticker catalog is unavailable", async () => {
+    const hooks: PluginHooksDefinition[] = [];
+    const errors: Array<{ detail: unknown; message?: string }> = [];
+    const logger: PluginLogger = {
+      debug() {},
+      info() {},
+      warn() {},
+      error(detail, message) {
+        errors.push({ detail, ...(message !== undefined ? { message } : {}) });
+      },
+    };
+    const context = {
+      manifest: { id: "roleplay", name: "Roleplay", version: "0.0.0", apiVersion: 3 },
+      logger,
+      hooks: {
+        register(definition: PluginHooksDefinition) {
+          hooks.push(definition);
+          return () => {};
+        },
+      },
+    } as unknown as Parameters<typeof registerRoleplayHooks>[0];
+    const runtime = {
+      options: parseRoleplayOptions({
+        sticker_judge: "jev",
+        jev_api_key_env: "MISSING_JEV_KEY",
+      }),
+      emotionJudge: null,
+      lastStickerAt: new Map(),
+      lastStickers: new Map(),
+      activePersona: async () => ({
+        binding: {
+          chatKey: "private:10001",
+          namespace: "blue-fat-fish",
+          previousProjectId: "demo",
+          enabled: true,
+          updatedAt: 0,
+        },
+        persona: { id: "blue-fat-fish", name: "蓝鱼", dir: "/tmp/persona" },
+      }),
+      stickerCatalogFor: async () => {
+        throw new Error("catalog read failed with SECRET_KEY");
+      },
+    } as unknown as Parameters<typeof registerRoleplayHooks>[1];
+    registerRoleplayHooks(context, runtime);
+    const plan = (await hooks[0]?.formatReply?.(replyContext("第一句。第二句。[emotion:happy]"))) as
+      | PluginReplyPlan
+      | undefined;
+    expect(plan?.segments.map((segment) => ("text" in segment ? segment.text : "image"))).toEqual([
+      "第一句。",
+      "第二句。",
+    ]);
+    expect(plan?.segments.some((segment) => "image" in segment)).toBe(false);
+    expect(plan?.warnings).toEqual(["sticker catalog unavailable"]);
+    expect(JSON.stringify(plan)).not.toContain("[emotion:");
+    expect(JSON.stringify(plan?.warnings)).not.toContain("SECRET_KEY");
+    const log = errors.find(
+      (entry) =>
+        entry.message ===
+        "Roleplay sticker catalog unavailable; delivering formatted reply without sticker",
+    );
+    expect(log?.detail).toMatchObject({
+      pluginId: "roleplay",
+      personaId: "blue-fat-fish",
+      chatKey: "private:10001",
+      judgeMode: "jev",
+    });
   });
 
   it("supports manual memory, diff, history and section deletion", async () => {

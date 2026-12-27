@@ -72,12 +72,12 @@ jev_min_sticker_ok: 0.6
 jev_timeout_ms: 20000
 ```
 
-- `jev` is Jev-led; a model tag is ignored. If the key is missing, the plugin logs a warning and falls back to a valid model tag. Jev request/parse failures are not swallowed: `formatReply` throws a typed `JudgeError`, Roleplay logs the stack/request context, and the core records a `plugin.hook_failed` audit entry with the trace. Low confidence or `sticker_ok` below threshold means no sticker.
+- `jev` is Jev-led; a model tag is ignored while Jev succeeds. If the key is missing, the plugin logs a warning and falls back to a valid model tag. If a Jev request/parse fails or is timed out, Roleplay logs the structured `JudgeError` context, keeps formatting the reply (strips tags and splits segments), and degrades stickers to a valid model tag (if local assets exist) or text-only; the core records a `plugin.hook_degraded` audit entry and a warning instead of sending the raw reply as one message. Low confidence or `sticker_ok` below threshold means no sticker.
 - `sticker_cooldown_ms` limits automatic stickers to at most one per window; `0` disables the cooldown. `!sticker test` bypasses it.
 - `hybrid` tries a valid tag first, then Jev.
 - `tag` keeps the original tag-only behavior; `off` disables stickers but still strips tags.
 - The key is read from the environment variable named by `jev_api_key_env`; never put it in YAML. The Roleplay WebUI settings tab can write this `.env` key (write-only field) and has a **Test connection** button that performs one real Jev request and reports latency/confidence.
-- Only the current user message and visible assistant reply are sent (no system prompt, memory, or worldbook). `jev_timeout_ms` defaults to 20s and stays under the core 25s `formatReply` hook budget. Jev failures throw and are logged/audited with trace context (no silent fail-open).
+- Only the current user message and visible assistant reply are sent (no system prompt, memory, or worldbook). `jev_timeout_ms` defaults to 20s and stays under the core 25s `formatReply` hook budget. Jev failures are logged with trace context and degrade sticker selection (never fail-open to a guessed judge result); core auditing uses `plugin.hook_degraded` while text formatting still completes.
 - Jev input is roughly 600-700 tokens per turn for this prompt; output tokens are free on Jev. Check your provider's current pricing and data policy.
 - `jev_url` is a complete evaluation endpoint (not a base URL plus path). `jev_api_key_env` names the env var to read; keep the default `JEV_API_KEY` unless integrating a custom relay.
 

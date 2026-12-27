@@ -247,6 +247,7 @@ Rules:
 - Ordered segments are sent sequentially; `!stop` is checked between segments. A failed image is logged and skipped without aborting later text.
 - Set `suppress: true` to send nothing for this reply. Set `replyText` to the visible text that `afterRun` should record (for example after stripping an `[emotion:...]` tag); omit it to keep the original assistant text, or use `null` for image-only/suppressed replies.
 - The first plugin returning a valid profile/plan wins. Invalid plans fall back to the original reply.
+- `warnings?: string[]` on a reply plan reports non-fatal degradation (for example an optional sticker judge failed after the text was still formatted). The core bounds it to at most 5 warnings of 500 characters each, logs a warning, records a `plugin.hook_degraded` audit entry, and still delivers the plan. Unexpected `formatReply` exceptions continue to be isolated as `plugin.hook_failed`.
 
 `afterRun` receives both `userText` (before injection) and `replyText` (the final assistant text or the plan's visible text), which is what transcript-memory plugins should store.
 

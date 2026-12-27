@@ -1,6 +1,6 @@
 import type { Logger } from "pino";
 import type { AppConfig } from "../../config/schema.js";
-import type { ResolvedReplyPlan } from "../../conversation/reply-plan.js";
+import type { ReplyFormatOutcome, ResolvedReplyPlan } from "../../conversation/reply-plan.js";
 import type { ActiveRun, RunUsage } from "../../conversation/types.js";
 import type { RunStatus } from "../../domain/conversation.js";
 import type { IncomingMessage } from "../../domain/message.js";
@@ -203,8 +203,15 @@ export class PluginHooksDispatcher {
 
   /** Let a plugin shape the final reply into ordered segments. */
   async formatReply(active: ActiveRun, text: string): Promise<ResolvedReplyPlan | null> {
+    return (await this.formatReplyDetailed(active, text)).plan;
+  }
+
+  /** Like formatReply, but keeps plugin/error metadata for tracing and tests. */
+  async formatReplyDetailed(active: ActiveRun, text: string): Promise<ReplyFormatOutcome> {
     const hooks = this.#registry.loadedHooks("formatReply");
-    if (hooks.length === 0) return null;
+    if (hooks.length === 0) {
+      return { plan: null, pluginId: null, warnings: [], error: null };
+    }
     const context: PluginReplyContext = {
       message: toPluginMessage(active.message),
       projectId: active.record.projectId,
@@ -214,6 +221,8 @@ export class PluginHooksDispatcher {
       profile: active.profile ?? null,
       text,
     };
+    let lastError: string | null = null;
+    let lastErrorPluginId: string | null = null;
     for (const { instance, hook } of hooks) {
       const handler = hook.definition.formatReply;
       if (handler === undefined) continue;
@@ -232,9 +241,42 @@ export class PluginHooksDispatcher {
           audit: this.#audit,
           now: this.#now,
         });
-        if (plan !== null) return plan;
+        if (plan !== null) {
+          if (plan.warnings !== undefined && plan.warnings.length > 0) {
+            this.#logger.warn(
+              {
+                pluginId: instance.id,
+                runId: active.record.id,
+                hook: "formatReply",
+                warnings: plan.warnings,
+              },
+              "Plugin formatReply hook degraded; continuing with formatted reply",
+            );
+            this.#audit.record({
+              ts: this.#now(),
+              actorQq: active.message.userId,
+              chatKey: active.message.chat.chatKey,
+              projectId: active.record.projectId,
+              action: "plugin.hook_degraded",
+              detail: {
+                pluginId: instance.id,
+                hook: "formatReply",
+                runId: active.record.id,
+                warnings: plan.warnings,
+              },
+            });
+          }
+          return {
+            plan,
+            pluginId: instance.id,
+            warnings: plan.warnings ?? [],
+            error: null,
+          };
+        }
       } catch (error) {
         const trace = error instanceof Error ? (error.stack ?? null) : null;
+        lastError = describeError(error);
+        lastErrorPluginId = instance.id;
         this.#logger.error(
           {
             err: error,
@@ -261,7 +303,12 @@ export class PluginHooksDispatcher {
         });
       }
     }
-    return null;
+    return {
+      plan: null,
+      pluginId: lastErrorPluginId,
+      warnings: [],
+      error: lastError,
+    };
   }
 
   async afterRun(
